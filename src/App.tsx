@@ -23,6 +23,7 @@ import {
   startGeminiStream,
   startGoogleOAuth,
 } from './lib/tauri';
+import { checkForAppUpdate } from './lib/updater';
 import {
   DEFAULT_PREFERENCES,
   getModelSpec,
@@ -166,6 +167,11 @@ export default function App() {
     return () => {
       mounted = false;
     };
+  }, []);
+
+  // Check GitHub Releases for a signed update once per app launch.
+  useEffect(() => {
+    void checkForAppUpdate();
   }, []);
 
   const activeSession = useMemo(() => {
