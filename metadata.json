@@ -1,6 +1,6 @@
 {
   "name": "G AI Studio",
-  "description": "Lightweight desktop and macOS companion for Google AI Studio with global summon shortcuts, multi-model Gemini workbench, 4K Image Studio, and unified Google Workspace context drawer.",
+  "description": "Native Windows desktop studio calling the Gemini API directly with local prompt history, system instructions, global summon hotkey, and system tray residency.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

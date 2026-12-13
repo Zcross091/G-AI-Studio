@@ -6,17 +6,15 @@ node_modules/
 # Build output
 dist/
 build/
-release/
 out/
-electron/updater.cjs
-.vercel/
+src-tauri/target/
+src-tauri/gen/
 
-# Desktop installer artifacts (electron-builder output in release/)
-*.dmg
+# Desktop installer artifacts
 *.exe
-*.AppImage
-*.deb
-*.blockmap
+*.msi
+*.sig
+*.nsis
 
 # Logs
 *.log
@@ -33,14 +31,11 @@ yarn-error.log*
 *.tsbuildinfo
 .eslintcache
 
-# Test coverage
-coverage/
-.nyc_output/
-
-# Firebase local emulator state
+# Firebase local emulator state & config (never commit)
 .firebase/
 firebase-debug.log
 firestore-debug.log
+firebase-applet-config.json
 
 # OS and editor files
 .DS_Store
