@@ -23,6 +23,7 @@ import { DesktopShortcutsView } from './components/DesktopShortcutsView';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { ImageStudioView } from './components/ImageStudioView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { LEGAL_LINKS } from './pages/LegalLayout';
 import { WorkbenchView } from './components/WorkbenchView';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer';
 import {
@@ -1122,6 +1123,21 @@ export default function App() {
                   {formatShortcutLabel(shortcuts.summonShortcut)}
                 </span>
               </button>
+
+              <nav
+                aria-label="Legal"
+                className="flex flex-wrap gap-x-3 gap-y-1 px-1 pt-1.5 text-[11px] text-[#64748B]"
+              >
+                {LEGAL_LINKS.map((link) => (
+                  <a
+                    key={link.id}
+                    href={link.href}
+                    className="transition-colors hover:text-white"
+                  >
+                    {link.label}
+                  </a>
+                ))}
+              </nav>
             </div>
           </aside>
         )}
