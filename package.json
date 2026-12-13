@@ -1,7 +1,7 @@
 {
   "name": "g-ai-studio",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "G AI Studio — desktop and macOS companion for Google AI Studio",
   "author": "G AI Studio",
   "type": "module",
@@ -52,6 +52,7 @@
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "build-resources/icon.png",
+      "artifactName": "G-AI-Studio-${version}-${arch}-mac.${ext}",
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "notarize": true,
@@ -80,7 +81,7 @@
           "arch": ["x64"]
         }
       ],
-      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+      "artifactName": "G-AI-Studio-Setup-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -92,6 +93,7 @@
     "linux": {
       "icon": "build-resources/icon.png",
       "category": "Utility",
+      "artifactName": "G-AI-Studio-${version}.${ext}",
       "maintainer": "G AI Studio contributors",
       "syncDesktopName": true,
       "target": [
