@@ -794,7 +794,7 @@ export default function App() {
         <div className="w-full max-w-xl rounded-2xl border border-[#2B3345] bg-[#12151B] p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <img src="/icon.svg" alt="G AI Studio" className="w-6 h-6 rounded-md" />
+              <img src="icon.svg" alt="G AI Studio" className="w-6 h-6 rounded-md" />
               <span className="font-display text-sm font-semibold text-white">
                 G AI Studio Quick-Summon HUD
               </span>
@@ -868,7 +868,7 @@ export default function App() {
             </button>
           )}
           <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
-            <img src="/icon.svg" alt="" className="w-5 h-5 rounded" />
+            <img src="icon.svg" alt="" className="w-5 h-5 rounded" />
             <span className="font-display text-sm font-semibold tracking-tight text-white">
               G AI Studio
             </span>
