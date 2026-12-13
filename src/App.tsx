@@ -1,26 +1,38 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PanelLeft, Plus, Settings } from 'lucide-react';
+import { BrandLogo } from './components/BrandLogo';
+import { EmbeddedPoolView } from './components/EmbeddedPoolView';
 import { HistorySidebar } from './components/HistorySidebar';
 import { SettingsModal } from './components/SettingsModal';
 import { Workbench } from './components/Workbench';
 import {
   abortGeminiStream,
   clearApiKey,
+  clearEmbeddedSessions,
   getBootstrapState,
   isTauriDesktop,
+  logoutGoogleOAuth,
+  navigateEmbeddedHome,
   onGeminiStreamEvent,
   onTrayNewPrompt,
+  onTraySwitchMode,
+  reloadEmbeddedView,
   savePreferences,
   saveSessions,
   setApiKey,
   startGeminiStream,
+  startGoogleOAuth,
 } from './lib/tauri';
 import {
   DEFAULT_PREFERENCES,
   getModelSpec,
   type AppPreferences,
+  type EmbeddedPool,
   type GeminiModelId,
   type MessageTurn,
+  type OAuthProfile,
   type Session,
+  type StudioMode,
   type ThinkingLevelOption,
 } from './types';
 
@@ -53,25 +65,59 @@ function deriveSessionTitle(text: string): string {
 
 function persistableSessions(sessions: Session[]): Session[] {
   return sessions.filter(
-    (s) => s.messages.length > 0 || s.systemInstruction.trim().length > 0 || s.title !== 'Untitled Prompt',
+    (s) =>
+      s.messages.length > 0 ||
+      s.systemInstruction.trim().length > 0 ||
+      s.title !== 'Untitled Prompt',
   );
 }
+
+function buildProjectBrief(session: Session): string {
+  const sections: string[] = [`Project: ${session.title}`];
+  if (session.systemInstruction.trim()) {
+    sections.push(`System Instructions:\n${session.systemInstruction.trim()}`);
+  }
+  const recent = session.messages
+    .filter((m) => m.text.trim().length > 0 && !m.error)
+    .slice(-4);
+  if (recent.length > 0) {
+    sections.push(
+      `Recent Context:\n${recent
+        .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text.trim()}`)
+        .join('\n\n')}`,
+    );
+  }
+  return sections.join('\n\n');
+}
+
+const MODE_TABS: Array<{ id: StudioMode; label: string }> = [
+  { id: 'aistudio', label: 'AI Studio' },
+  { id: 'gemini', label: 'Gemini Pro' },
+  { id: 'workbench', label: 'API Workbench' },
+];
 
 export default function App() {
   const isDesktop = isTauriDesktop();
   const [hydrated, setHydrated] = useState(false);
   const [hasApiKey, setHasApiKey] = useState(false);
+  const [oauthProfile, setOauthProfile] = useState<OAuthProfile | null>(null);
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session[]>(() => [createEmptySession()]);
   const [activeSessionId, setActiveSessionId] = useState<string>('');
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
+  const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
+  const [headerTitleDraft, setHeaderTitleDraft] = useState('Untitled Prompt');
 
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const sessionsRef = useRef<Session[]>(sessions);
   sessionsRef.current = sessions;
+  const preferencesRef = useRef<AppPreferences>(preferences);
+  preferencesRef.current = preferences;
   const saveTimerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
 
   const schedulePersistSessions = useCallback((nextSessions: Session[]) => {
     if (saveTimerRef.current !== null) {
@@ -82,18 +128,35 @@ export default function App() {
     }, 250);
   }, []);
 
-  // Bootstrap desktop state on startup
+  const showNotice = useCallback((message: string) => {
+    setHandoffNotice(message);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setHandoffNotice(null);
+    }, 6500);
+  }, []);
+
   useEffect(() => {
     let mounted = true;
     void getBootstrapState().then((state) => {
       if (!mounted) return;
-      const loadedPrefs = { ...DEFAULT_PREFERENCES, ...state.preferences };
+      const loadedPrefs: AppPreferences = {
+        ...DEFAULT_PREFERENCES,
+        ...state.preferences,
+        studioMode:
+          state.preferences.studioMode === 'gemini' || state.preferences.studioMode === 'workbench'
+            ? state.preferences.studioMode
+            : 'aistudio',
+      };
       const initialSessions =
         state.sessions.length > 0
           ? state.sessions
           : [createEmptySession(loadedPrefs.defaultModel)];
 
       setHasApiKey(state.hasApiKey);
+      setOauthProfile(state.oauthProfile ?? null);
       setPreferences(loadedPrefs);
       setShortcutError(state.shortcutError ?? null);
       setSessions(initialSessions);
@@ -113,6 +176,21 @@ export default function App() {
     );
   }, [sessions, activeSessionId, preferences.defaultModel]);
 
+  useEffect(() => {
+    setHeaderTitleDraft(activeSession.title);
+    setEditingHeaderTitle(false);
+  }, [activeSession.id, activeSession.title]);
+
+  const handleSetStudioMode = useCallback((mode: StudioMode) => {
+    setSettingsOpen(false);
+    setPreferences((prev) => {
+      if (prev.studioMode === mode) return prev;
+      const next: AppPreferences = { ...prev, studioMode: mode };
+      void savePreferences(next);
+      return next;
+    });
+  }, []);
+
   const handleNewSession = useCallback(() => {
     if (activeStreamId) return;
     const existingBlank = sessionsRef.current.find(
@@ -127,17 +205,17 @@ export default function App() {
       return;
     }
 
-    const fresh = createEmptySession(preferences.defaultModel);
+    const fresh = createEmptySession(preferencesRef.current.defaultModel);
     const next = [fresh, ...sessionsRef.current];
     setSessions(next);
     setActiveSessionId(fresh.id);
     window.setTimeout(() => composerRef.current?.focus(), 20);
-  }, [activeStreamId, preferences.defaultModel]);
+  }, [activeStreamId]);
 
-  // Listen to native Rust Gemini stream events and Tray actions
   useEffect(() => {
     let unlistenStream: (() => void) | undefined;
-    let unlistenTray: (() => void) | undefined;
+    let unlistenTrayNew: (() => void) | undefined;
+    let unlistenTrayMode: (() => void) | undefined;
 
     void onGeminiStreamEvent((evt) => {
       setSessions((prev) => {
@@ -181,16 +259,24 @@ export default function App() {
     void onTrayNewPrompt(() => {
       handleNewSession();
     }).then((fn) => {
-      unlistenTray = fn;
+      unlistenTrayNew = fn;
+    });
+
+    void onTraySwitchMode((mode) => {
+      if (mode === 'aistudio' || mode === 'gemini' || mode === 'workbench') {
+        handleSetStudioMode(mode);
+      }
+    }).then((fn) => {
+      unlistenTrayMode = fn;
     });
 
     return () => {
       unlistenStream?.();
-      unlistenTray?.();
+      unlistenTrayNew?.();
+      unlistenTrayMode?.();
     };
-  }, [handleNewSession]);
+  }, [handleNewSession, handleSetStudioMode]);
 
-  // Global in-window shortcuts (Ctrl+N new prompt, Ctrl+, settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
@@ -229,7 +315,8 @@ export default function App() {
   const handleDeleteSession = (id: string) => {
     setSessions((prev) => {
       const remaining = prev.filter((s) => s.id !== id);
-      const next = remaining.length > 0 ? remaining : [createEmptySession(preferences.defaultModel)];
+      const next =
+        remaining.length > 0 ? remaining : [createEmptySession(preferences.defaultModel)];
       if (id === activeSession.id) {
         setActiveSessionId(next[0].id);
       }
@@ -364,11 +451,77 @@ export default function App() {
   const handleSaveApiKey = async (key: string) => {
     await setApiKey(key);
     setHasApiKey(true);
+    const nextPrefs: AppPreferences = { ...preferences, authMode: 'apiKey' };
+    setPreferences(nextPrefs);
+    await savePreferences(nextPrefs);
   };
 
   const handleClearApiKey = async () => {
     await clearApiKey();
     setHasApiKey(false);
+    if (oauthProfile) {
+      const nextPrefs: AppPreferences = { ...preferences, authMode: 'oauth' };
+      setPreferences(nextPrefs);
+      await savePreferences(nextPrefs);
+    }
+  };
+
+  const handleStartGoogleOAuth = async (clientId: string, clientSecret?: string) => {
+    const profile = await startGoogleOAuth(clientId, clientSecret);
+    setOauthProfile(profile);
+    setPreferences((prev) => ({
+      ...prev,
+      oauthClientId: clientId.trim(),
+      authMode: 'oauth',
+    }));
+    return profile;
+  };
+
+  const handleLogoutGoogleOAuth = async () => {
+    await logoutGoogleOAuth();
+    setOauthProfile(null);
+    setPreferences((prev) => ({
+      ...prev,
+      authMode: prev.authMode === 'oauth' ? 'apiKey' : prev.authMode,
+    }));
+  };
+
+  const copyActiveBrief = useCallback(() => {
+    const brief = buildProjectBrief(activeSession);
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(brief).catch(() => {});
+    }
+  }, [activeSession]);
+
+  const handleSwitchPool = useCallback(
+    (nextPool: EmbeddedPool, copyContext: boolean) => {
+      if (copyContext) {
+        copyActiveBrief();
+        const targetName = nextPool === 'gemini' ? 'Gemini Pro App' : 'Google AI Studio';
+        showNotice(
+          `Switched to ${targetName} (fresh quota pool) & copied your project brief — paste (Ctrl+V) to continue.`,
+        );
+      } else {
+        setHandoffNotice(null);
+      }
+      handleSetStudioMode(nextPool);
+    },
+    [copyActiveBrief, handleSetStudioMode, showNotice],
+  );
+
+  const handleClearEmbeddedCookies = useCallback(async () => {
+    await clearEmbeddedSessions();
+    showNotice('Cleared saved Google cookies across AI Studio and Gemini Pro.');
+  }, [showNotice]);
+
+  const commitHeaderTitle = () => {
+    const trimmed = headerTitleDraft.trim();
+    if (trimmed && trimmed !== activeSession.title) {
+      handleRenameSession(activeSession.id, trimmed);
+    } else {
+      setHeaderTitleDraft(activeSession.title);
+    }
+    setEditingHeaderTitle(false);
   };
 
   if (!hydrated) {
@@ -391,41 +544,165 @@ export default function App() {
         />
       )}
 
-      <Workbench
-        session={activeSession}
-        sidebarCollapsed={preferences.sidebarCollapsed}
-        isStreaming={activeStreamId !== null}
-        hasApiKey={hasApiKey}
-        isDesktop={isDesktop}
-        summonShortcut={preferences.summonShortcut}
-        onToggleSidebar={handleToggleSidebar}
-        onNewSession={handleNewSession}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onChangeModel={(model) =>
-          updateActiveSession((s) => ({ ...s, model, updatedAt: Date.now() }), true)
-        }
-        onChangeThinkingLevel={(thinkingLevel: ThinkingLevelOption) =>
-          updateActiveSession((s) => ({ ...s, thinkingLevel, updatedAt: Date.now() }), true)
-        }
-        onChangeSystemInstruction={(systemInstruction) =>
-          updateActiveSession((s) => ({ ...s, systemInstruction, updatedAt: Date.now() }), true)
-        }
-        onRenameSession={(title) => handleRenameSession(activeSession.id, title)}
-        onSendPrompt={(text) => void handleSendPrompt(text)}
-        onStopStreaming={() => void handleStopStreaming()}
-        onRetryTurn={(turnId) => void handleRetryTurn(turnId)}
-        composerRef={composerRef}
-      />
+      <div className="flex-1 min-w-0 h-full flex flex-col bg-[#0B0D11]">
+        {/* Persistent 3-Zone App Top Bar */}
+        <header className="h-12 shrink-0 px-3.5 border-b border-[#232834] bg-[#0E1117] flex items-center justify-between gap-3">
+          {/* Left: Sidebar toggle + Brand + Active Session Title */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={handleToggleSidebar}
+              title={preferences.sidebarCollapsed ? 'Show History' : 'Hide History'}
+              aria-label={preferences.sidebarCollapsed ? 'Show History' : 'Hide History'}
+              className="w-8 h-8 inline-flex items-center justify-center rounded-md border border-[#232834] bg-[#12151B] text-[#9CA3AF] hover:text-white transition-colors shrink-0 cursor-pointer"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+
+            <BrandLogo className="w-5 h-5 shrink-0" />
+
+            {editingHeaderTitle ? (
+              <input
+                type="text"
+                autoFocus
+                value={headerTitleDraft}
+                onChange={(e) => setHeaderTitleDraft(e.target.value)}
+                onBlur={commitHeaderTitle}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitHeaderTitle();
+                  if (e.key === 'Escape') {
+                    setHeaderTitleDraft(activeSession.title);
+                    setEditingHeaderTitle(false);
+                  }
+                }}
+                className="h-7 px-2 rounded bg-[#0B0D11] border border-[#4F8BFF] text-xs font-medium text-white focus:outline-none min-w-[140px]"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditingHeaderTitle(true)}
+                title="Click to rename active project"
+                className="font-display text-xs font-semibold text-white truncate max-w-[180px] hover:text-[#93C5FD] transition-colors text-left cursor-pointer hidden sm:block"
+              >
+                {activeSession.title}
+              </button>
+            )}
+          </div>
+
+          {/* Center: In-App Mode & Quota Pool Switcher */}
+          <nav
+            aria-label="In-App Studio Mode"
+            className="inline-flex items-center rounded-md border border-[#232834] bg-[#0B0D11] p-0.5 shrink-0"
+          >
+            {MODE_TABS.map((tab) => {
+              const active = preferences.studioMode === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleSetStudioMode(tab.id)}
+                  className={`h-7 px-3 rounded-[5px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-[#181C24] text-white border border-[#2A3140]'
+                      : 'text-[#9CA3AF] hover:text-white border border-transparent'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Settings & New Prompt */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              title="Settings — Google Sessions, API Key & Hotkey"
+              aria-label="Settings"
+              className="w-8 h-8 inline-flex items-center justify-center rounded-md border border-[#232834] bg-[#12151B] text-[#9CA3AF] hover:text-white transition-colors shrink-0 cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleNewSession}
+              className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md bg-[#181C24] hover:bg-[#232834] border border-[#2A3140] text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#4F8BFF]" />
+              <span className="hidden sm:inline">New</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Active Mode Viewport */}
+        {preferences.studioMode === 'workbench' ? (
+          <Workbench
+            session={activeSession}
+            isStreaming={activeStreamId !== null}
+            hasApiKey={hasApiKey}
+            oauthProfile={oauthProfile}
+            isDesktop={isDesktop}
+            summonShortcut={preferences.summonShortcut}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onSwitchToEmbedded={(pool) => handleSetStudioMode(pool)}
+            onChangeModel={(model) =>
+              updateActiveSession((s) => ({ ...s, model, updatedAt: Date.now() }), true)
+            }
+            onChangeThinkingLevel={(thinkingLevel: ThinkingLevelOption) =>
+              updateActiveSession((s) => ({ ...s, thinkingLevel, updatedAt: Date.now() }), true)
+            }
+            onChangeSystemInstruction={(systemInstruction) =>
+              updateActiveSession((s) => ({ ...s, systemInstruction, updatedAt: Date.now() }), true)
+            }
+            onSendPrompt={(text) => void handleSendPrompt(text)}
+            onStopStreaming={() => void handleStopStreaming()}
+            onRetryTurn={(turnId) => void handleRetryTurn(turnId)}
+            composerRef={composerRef}
+          />
+        ) : (
+          <EmbeddedPoolView
+            pool={preferences.studioMode}
+            obscured={settingsOpen}
+            isDesktop={isDesktop}
+            activeSession={activeSession}
+            handoffNotice={handoffNotice}
+            onDismissNotice={() => setHandoffNotice(null)}
+            onSwitchPool={handleSwitchPool}
+            onCopyProjectContext={() => {
+              copyActiveBrief();
+              showNotice('Copied active project brief & system instructions to clipboard.');
+            }}
+            onOpenWorkbench={() => handleSetStudioMode('workbench')}
+            onReload={() => {
+              if (preferences.studioMode !== 'workbench') {
+                void reloadEmbeddedView(preferences.studioMode);
+              }
+            }}
+            onNavigateHome={() => {
+              if (preferences.studioMode !== 'workbench') {
+                void navigateEmbeddedHome(preferences.studioMode);
+              }
+            }}
+            onClearCookies={handleClearEmbeddedCookies}
+          />
+        )}
+      </div>
 
       <SettingsModal
         open={settingsOpen}
         hasApiKey={hasApiKey}
+        oauthProfile={oauthProfile}
         isDesktop={isDesktop}
         preferences={preferences}
         shortcutError={shortcutError}
         onClose={() => setSettingsOpen(false)}
         onSaveApiKey={handleSaveApiKey}
         onClearApiKey={handleClearApiKey}
+        onStartGoogleOAuth={handleStartGoogleOAuth}
+        onLogoutGoogleOAuth={handleLogoutGoogleOAuth}
+        onClearEmbeddedSessions={handleClearEmbeddedCookies}
         onSavePreferences={handleSavePreferences}
       />
     </div>

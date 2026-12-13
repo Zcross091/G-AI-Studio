@@ -4,8 +4,11 @@ import {
   DEFAULT_PREFERENCES,
   type AppBootstrapState,
   type AppPreferences,
+  type EmbeddedPool,
   type GeminiStreamEvent,
+  type OAuthProfile,
   type Session,
+  type StudioMode,
 } from '../types';
 
 const PREVIEW_SESSIONS_KEY = 'g_ai_studio_sessions_v2';
@@ -40,6 +43,7 @@ export async function getBootstrapState(): Promise<AppBootstrapState> {
   if (!isTauriDesktop()) {
     return {
       hasApiKey: false,
+      oauthProfile: null,
       preferences: loadPreviewPreferences(),
       sessions: loadPreviewSessions(),
       shortcutError: null,
@@ -78,6 +82,62 @@ export async function clearApiKey(): Promise<void> {
   await invoke('clear_api_key');
 }
 
+export async function startGoogleOAuth(
+  clientId: string,
+  clientSecret?: string,
+): Promise<OAuthProfile> {
+  if (!isTauriDesktop()) {
+    throw new Error(
+      'Native Google OAuth 2.0 loopback authentication runs inside the compiled Windows desktop app.',
+    );
+  }
+  return invoke<OAuthProfile>('start_google_oauth', {
+    clientId,
+    clientSecret: clientSecret?.trim() ? clientSecret.trim() : null,
+  });
+}
+
+export async function logoutGoogleOAuth(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  await invoke('logout_google_oauth');
+}
+
+export interface EmbeddedBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export async function syncEmbeddedView(
+  activePool: EmbeddedPool | null,
+  bounds: EmbeddedBounds,
+): Promise<void> {
+  if (!isTauriDesktop()) return;
+  await invoke('sync_embedded_view', {
+    activePool,
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+  });
+}
+
+export async function reloadEmbeddedView(pool: EmbeddedPool): Promise<void> {
+  if (!isTauriDesktop()) return;
+  await invoke('reload_embedded_view', { pool });
+}
+
+export async function navigateEmbeddedHome(pool: EmbeddedPool): Promise<void> {
+  if (!isTauriDesktop()) return;
+  await invoke('navigate_embedded_home', { pool });
+}
+
+export async function clearEmbeddedSessions(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  await invoke('clear_embedded_sessions');
+}
+
 export interface StartGeminiStreamParams {
   streamId: string;
   sessionId: string;
@@ -91,7 +151,7 @@ export interface StartGeminiStreamParams {
 export async function startGeminiStream(request: StartGeminiStreamParams): Promise<void> {
   if (!isTauriDesktop()) {
     throw new Error(
-      'Direct Gemini API streaming runs from the native Windows desktop runtime. Build or launch the Tauri Windows app to connect directly with your personal API key.',
+      'Direct Gemini API streaming runs from the native Windows desktop runtime. Launch the Tauri Windows app to connect directly.',
     );
   }
   await invoke('start_gemini_stream', { request });
@@ -100,11 +160,6 @@ export async function startGeminiStream(request: StartGeminiStreamParams): Promi
 export async function abortGeminiStream(): Promise<void> {
   if (!isTauriDesktop()) return;
   await invoke('abort_gemini_stream');
-}
-
-export async function hideWindow(): Promise<void> {
-  if (!isTauriDesktop()) return;
-  await invoke('hide_window');
 }
 
 export async function onGeminiStreamEvent(
@@ -121,4 +176,13 @@ export async function onTrayNewPrompt(handler: () => void): Promise<UnlistenFn> 
     return () => {};
   }
   return listen('tray:new-prompt', () => handler());
+}
+
+export async function onTraySwitchMode(
+  handler: (mode: StudioMode) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriDesktop()) {
+    return () => {};
+  }
+  return listen<StudioMode>('tray:switch-mode', (evt) => handler(evt.payload));
 }

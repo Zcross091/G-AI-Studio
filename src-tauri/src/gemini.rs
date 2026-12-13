@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{oneshot, Mutex};
 
 use crate::models::{GeminiStreamEvent, GeminiStreamRequest};
-use crate::storage;
+use crate::{oauth, storage};
 
 pub struct ActiveStreamHandle {
     pub stream_id: String,
@@ -14,6 +14,14 @@ pub struct ActiveStreamHandle {
 }
 
 pub type SharedStreamHandle = Arc<Mutex<Option<ActiveStreamHandle>>>;
+
+enum GeminiCredential {
+    ApiKey(String),
+    OAuthBearer {
+        token: String,
+        gcp_project_id: Option<String>,
+    },
+}
 
 fn sanitize_model(model: &str) -> &str {
     match model.trim() {
@@ -37,7 +45,7 @@ fn sanitize_thinking_level(model: &str, level: Option<&str>) -> Option<&'static 
     }
 }
 
-fn format_api_error(status: u16, body: &str) -> String {
+fn format_api_error(status: u16, body: &str, using_oauth: bool) -> String {
     if let Ok(parsed) = serde_json::from_str::<Value>(body) {
         let msg = parsed
             .pointer("/error/message")
@@ -48,17 +56,23 @@ fn format_api_error(status: u16, body: &str) -> String {
             .and_then(|v| v.as_str())
             .unwrap_or("");
 
-        if status == 400 && (api_status == "INVALID_ARGUMENT" && msg.to_lowercase().contains("api key"))
+        if status == 401 || (using_oauth && status == 403) {
+            return format!(
+                "Google OAuth authorization error ({status} {api_status}). Verify that Generative Language API is enabled on your Google Cloud project (or open Google Pro Window to use your consumer Google AI Pro subscription directly). {msg}"
+            );
+        }
+
+        if (status == 400 && api_status == "INVALID_ARGUMENT" && msg.to_lowercase().contains("api key"))
             || msg.to_lowercase().contains("api_key_invalid")
             || status == 403
         {
             return format!(
-                "Gemini API rejected the key ({status} {api_status}). Verify your personal Gemini API key in Settings. {msg}"
+                "Gemini API rejected the key ({status} {api_status}). Check your personal Gemini API key in Settings. {msg}"
             );
         }
         if status == 429 {
             return format!(
-                "Rate limit or quota reached (429 RESOURCE_EXHAUSTED). Wait briefly or check your Google AI Studio quota/billing tier. {msg}"
+                "Rate limit or quota reached (429 RESOURCE_EXHAUSTED). Wait briefly or use Google Pro Window for your consumer Pro plan quota. {msg}"
             );
         }
         if status == 404 {
@@ -81,8 +95,25 @@ pub async fn start_stream(
     app: AppHandle,
     active_stream: SharedStreamHandle,
     req: GeminiStreamRequest,
+    auth_mode: String,
+    gcp_project_id: String,
 ) -> Result<(), String> {
-    let api_key = storage::read_api_key()?;
+    let using_oauth = auth_mode == "oauth";
+    let credential = if using_oauth {
+        let token = oauth::get_valid_access_token().await?;
+        let trimmed_proj = gcp_project_id.trim().to_string();
+        GeminiCredential::OAuthBearer {
+            token,
+            gcp_project_id: if trimmed_proj.is_empty() {
+                None
+            } else {
+                Some(trimmed_proj)
+            },
+        }
+    } else {
+        GeminiCredential::ApiKey(storage::read_api_key()?)
+    };
+
     let model = sanitize_model(&req.model).to_string();
 
     // Cancel any existing in-flight stream cleanly before starting a new one
@@ -170,6 +201,26 @@ pub async fn start_stream(
             "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
         );
 
+        let mut request_builder = client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .json(&payload);
+
+        match &credential {
+            GeminiCredential::ApiKey(key) => {
+                request_builder = request_builder.header("x-goog-api-key", key);
+            }
+            GeminiCredential::OAuthBearer {
+                token,
+                gcp_project_id,
+            } => {
+                request_builder = request_builder.bearer_auth(token);
+                if let Some(proj) = gcp_project_id {
+                    request_builder = request_builder.header("x-goog-user-project", proj);
+                }
+            }
+        }
+
         let response = tokio::select! {
             _ = &mut cancel_rx => {
                 emit_stream_event(
@@ -185,12 +236,7 @@ pub async fn start_stream(
                 );
                 return;
             }
-            res = client
-                .post(&url)
-                .header("Content-Type", "application/json")
-                .header("x-goog-api-key", &api_key)
-                .json(&payload)
-                .send() => res
+            res = request_builder.send() => res
         };
 
         let response = match response {
@@ -224,7 +270,7 @@ pub async fn start_stream(
                     turn_id,
                     kind: "error".to_string(),
                     text: None,
-                    error: Some(format_api_error(status, &err_body)),
+                    error: Some(format_api_error(status, &err_body, using_oauth)),
                 },
             );
             return;

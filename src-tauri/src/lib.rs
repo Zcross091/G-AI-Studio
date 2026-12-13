@@ -1,5 +1,6 @@
 mod gemini;
 mod models;
+mod oauth;
 mod storage;
 
 use std::sync::{Arc, Mutex};
@@ -7,14 +8,18 @@ use std::sync::{Arc, Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, WindowEvent,
+    webview::WebviewBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Rect, Size, State, Url,
+    WebviewUrl, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::gemini::SharedStreamHandle;
-use crate::models::{AppBootstrapState, AppPreferences, GeminiStreamRequest, Session};
+use crate::models::{
+    AppBootstrapState, AppPreferences, GeminiStreamRequest, OAuthProfile, Session,
+};
 
 struct AppState {
     preferences: Mutex<AppPreferences>,
@@ -83,6 +88,14 @@ fn apply_window_and_autostart(app: &AppHandle, prefs: &AppPreferences) {
     }
 }
 
+fn pool_spec(pool: &str) -> Option<(&'static str, &'static str)> {
+    match pool.trim() {
+        "aistudio" => Some(("child-aistudio", "https://aistudio.google.com/")),
+        "gemini" => Some(("child-gemini", "https://gemini.google.com/")),
+        _ => None,
+    }
+}
+
 #[tauri::command]
 fn get_bootstrap_state(app: AppHandle, state: State<'_, AppState>) -> AppBootstrapState {
     let preferences = state
@@ -97,9 +110,11 @@ fn get_bootstrap_state(app: AppHandle, state: State<'_, AppState>) -> AppBootstr
         .and_then(|e| e.clone());
     let sessions = storage::load_sessions(&app);
     let has_api_key = storage::has_api_key();
+    let oauth_profile = storage::load_oauth_credentials().map(|c| c.profile);
 
     AppBootstrapState {
         has_api_key,
+        oauth_profile,
         preferences,
         sessions,
         shortcut_error,
@@ -127,7 +142,6 @@ fn save_preferences(
     if preferences.summon_shortcut.trim() != prev_shortcut.trim() {
         if let Err(err) = register_summon_shortcut(&app, &preferences.summon_shortcut) {
             shortcut_err = Some(err);
-            // Restore previous working shortcut if the new one failed
             let _ = register_summon_shortcut(&app, &prev_shortcut);
         }
     }
@@ -156,12 +170,157 @@ fn clear_api_key() -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn start_google_oauth(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    client_id: String,
+    client_secret: Option<String>,
+) -> Result<OAuthProfile, String> {
+    let profile = oauth::run_pkce_oauth_flow(client_id.clone(), client_secret).await?;
+
+    if let Ok(mut guard) = state.preferences.lock() {
+        guard.oauth_client_id = client_id.trim().to_string();
+        guard.auth_mode = "oauth".to_string();
+        let _ = storage::save_preferences(&app, &guard);
+    }
+
+    Ok(profile)
+}
+
+#[tauri::command]
+fn logout_google_oauth(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    storage::clear_oauth_credentials()?;
+    if let Ok(mut guard) = state.preferences.lock() {
+        if guard.auth_mode == "oauth" {
+            guard.auth_mode = "apiKey".to_string();
+            let _ = storage::save_preferences(&app, &guard);
+        }
+    }
+    Ok(())
+}
+
+/// Embeds and switches between persistent in-app WebViews (`aistudio` and `gemini`)
+/// inside the main window so users sign in and switch quota pools without any browser.
+#[tauri::command]
+async fn sync_embedded_view(
+    app: AppHandle,
+    active_pool: Option<String>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let Some(target_pool) = active_pool.as_deref().and_then(pool_spec) else {
+        for label in ["child-aistudio", "child-gemini"] {
+            if let Some(wv) = app.get_webview(label) {
+                let _ = wv.hide();
+            }
+        }
+        return Ok(());
+    };
+
+    let (active_label, active_url_str) = target_pool;
+    let other_label = if active_label == "child-aistudio" {
+        "child-gemini"
+    } else {
+        "child-aistudio"
+    };
+
+    if let Some(other_wv) = app.get_webview(other_label) {
+        let _ = other_wv.hide();
+    }
+
+    let safe_w = width.max(100.0);
+    let safe_h = height.max(100.0);
+
+    if let Some(active_wv) = app.get_webview(active_label) {
+        let _ = active_wv.set_bounds(Rect {
+            position: Position::Logical(LogicalPosition::new(x, y)),
+            size: Size::Logical(LogicalSize::new(safe_w, safe_h)),
+        });
+        let _ = active_wv.show();
+        let _ = active_wv.set_focus();
+        return Ok(());
+    }
+
+    let window = app
+        .get_window("main")
+        .ok_or_else(|| "Main application window is unavailable.".to_string())?;
+
+    let parsed_url = Url::parse(active_url_str)
+        .map_err(|e| format!("Invalid Google pool URL '{active_url_str}': {e}"))?;
+
+    let builder = WebviewBuilder::new(active_label, WebviewUrl::External(parsed_url));
+    window
+        .add_child(
+            builder,
+            LogicalPosition::new(x, y),
+            LogicalSize::new(safe_w, safe_h),
+        )
+        .map_err(|e| format!("Failed to mount embedded Google view: {e}"))?;
+
+    Ok(())
+}
+
+#[tauri::command]
+fn reload_embedded_view(app: AppHandle, pool: String) -> Result<(), String> {
+    if let Some((label, _)) = pool_spec(&pool) {
+        if let Some(wv) = app.get_webview(label) {
+            wv.reload()
+                .map_err(|e| format!("Failed to reload view: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn navigate_embedded_home(app: AppHandle, pool: String) -> Result<(), String> {
+    if let Some((label, url_str)) = pool_spec(&pool) {
+        if let Some(wv) = app.get_webview(label) {
+            let url = Url::parse(url_str).map_err(|e| format!("Invalid URL: {e}"))?;
+            wv.navigate(url)
+                .map_err(|e| format!("Failed to navigate home: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_embedded_sessions(app: AppHandle) -> Result<(), String> {
+    for (label, url_str) in [
+        ("child-aistudio", "https://aistudio.google.com/"),
+        ("child-gemini", "https://gemini.google.com/"),
+    ] {
+        if let Some(wv) = app.get_webview(label) {
+            let _ = wv.clear_all_browsing_data();
+            if let Ok(url) = Url::parse(url_str) {
+                let _ = wv.navigate(url);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn start_gemini_stream(
     app: AppHandle,
     state: State<'_, AppState>,
     request: GeminiStreamRequest,
 ) -> Result<(), String> {
-    gemini::start_stream(app, Arc::clone(&state.active_stream), request).await
+    let (auth_mode, gcp_project_id) = state
+        .preferences
+        .lock()
+        .map(|p| (p.auth_mode.clone(), p.gcp_project_id.clone()))
+        .unwrap_or_else(|_| ("apiKey".to_string(), String::new()));
+
+    gemini::start_stream(
+        app,
+        Arc::clone(&state.active_stream),
+        request,
+        auth_mode,
+        gcp_project_id,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -199,7 +358,6 @@ pub fn run() {
             let handle = app.handle();
             let mut prefs = storage::load_preferences(handle);
 
-            // Sync autostart toggle with actual OS registration on startup
             if let Ok(enabled) = app.autolaunch().is_enabled() {
                 prefs.launch_at_login = enabled;
             }
@@ -213,11 +371,35 @@ pub fn run() {
                 active_stream: Arc::new(AsyncMutex::new(None)),
             });
 
-            // Native Windows System Tray icon & menu
-            let toggle_item = MenuItem::with_id(app, "toggle", "Show / Hide G AI Studio", true, None::<&str>)?;
-            let new_prompt_item = MenuItem::with_id(app, "new_prompt", "New Prompt", true, None::<&str>)?;
+            let toggle_item =
+                MenuItem::with_id(app, "toggle", "Show / Hide G AI Studio", true, None::<&str>)?;
+            let pool_aistudio_item = MenuItem::with_id(
+                app,
+                "switch_aistudio",
+                "Switch to Google AI Studio",
+                true,
+                None::<&str>,
+            )?;
+            let pool_gemini_item = MenuItem::with_id(
+                app,
+                "switch_gemini",
+                "Switch to Gemini Pro App",
+                true,
+                None::<&str>,
+            )?;
+            let new_prompt_item =
+                MenuItem::with_id(app, "new_prompt", "New Prompt", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&toggle_item, &new_prompt_item, &quit_item])?;
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &toggle_item,
+                    &pool_aistudio_item,
+                    &pool_gemini_item,
+                    &new_prompt_item,
+                    &quit_item,
+                ],
+            )?;
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&menu)
@@ -225,6 +407,14 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "toggle" => toggle_main_window(app),
+                    "switch_aistudio" => {
+                        show_main_window(app);
+                        let _ = app.emit("tray:switch-mode", "aistudio");
+                    }
+                    "switch_gemini" => {
+                        show_main_window(app);
+                        let _ = app.emit("tray:switch-mode", "gemini");
+                    }
                     "new_prompt" => {
                         show_main_window(app);
                         let _ = app.emit("tray:new-prompt", ());
@@ -256,14 +446,16 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let app = window.app_handle();
-                let should_minimize = app
-                    .try_state::<AppState>()
-                    .and_then(|s| s.preferences.lock().ok().map(|p| p.minimize_to_tray))
-                    .unwrap_or(true);
-                if should_minimize {
-                    api.prevent_close();
-                    let _ = window.hide();
+                if window.label() == "main" {
+                    let app = window.app_handle();
+                    let should_minimize = app
+                        .try_state::<AppState>()
+                        .and_then(|s| s.preferences.lock().ok().map(|p| p.minimize_to_tray))
+                        .unwrap_or(true);
+                    if should_minimize {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                 }
             }
         })
@@ -273,6 +465,12 @@ pub fn run() {
             save_preferences,
             set_api_key,
             clear_api_key,
+            start_google_oauth,
+            logout_google_oauth,
+            sync_embedded_view,
+            reload_embedded_view,
+            navigate_embedded_home,
+            clear_embedded_sessions,
             start_gemini_stream,
             abort_gemini_stream,
             toggle_window,

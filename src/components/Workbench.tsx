@@ -7,18 +7,16 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  KeyRound,
-  PanelLeft,
-  Plus,
   RotateCcw,
-  Settings,
   SlidersHorizontal,
   Square,
+  UserCheck,
 } from 'lucide-react';
 import {
   GEMINI_MODELS,
   getModelSpec,
   type GeminiModelId,
+  type OAuthProfile,
   type Session,
   type ThinkingLevelOption,
 } from '../types';
@@ -27,18 +25,16 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface WorkbenchProps {
   session: Session;
-  sidebarCollapsed: boolean;
   isStreaming: boolean;
   hasApiKey: boolean;
+  oauthProfile: OAuthProfile | null;
   isDesktop: boolean;
   summonShortcut: string;
-  onToggleSidebar: () => void;
-  onNewSession: () => void;
   onOpenSettings: () => void;
+  onSwitchToEmbedded: (pool: 'aistudio' | 'gemini') => void;
   onChangeModel: (model: GeminiModelId) => void;
   onChangeThinkingLevel: (level: ThinkingLevelOption) => void;
   onChangeSystemInstruction: (text: string) => void;
-  onRenameSession: (title: string) => void;
   onSendPrompt: (promptText: string) => void;
   onStopStreaming: () => void;
   onRetryTurn: (turnId: string) => void;
@@ -54,18 +50,16 @@ const STARTER_PROMPTS = [
 
 export const Workbench: React.FC<WorkbenchProps> = ({
   session,
-  sidebarCollapsed,
   isStreaming,
   hasApiKey,
+  oauthProfile,
   isDesktop,
   summonShortcut,
-  onToggleSidebar,
-  onNewSession,
   onOpenSettings,
+  onSwitchToEmbedded,
   onChangeModel,
   onChangeThinkingLevel,
   onChangeSystemInstruction,
-  onRenameSession,
   onSendPrompt,
   onStopStreaming,
   onRetryTurn,
@@ -75,8 +69,6 @@ export const Workbench: React.FC<WorkbenchProps> = ({
   const [systemOpen, setSystemOpen] = useState(() => session.systemInstruction.trim().length > 0);
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
-  const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
-  const [headerTitleDraft, setHeaderTitleDraft] = useState(session.title);
 
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const modelSpec = getModelSpec(session.model);
@@ -84,10 +76,9 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     session.thinkingLevel && modelSpec.supportedThinking.includes(session.thinkingLevel)
       ? session.thinkingLevel
       : 'AUTO';
+  const hasWorkbenchCredential = hasApiKey || oauthProfile !== null;
 
   useEffect(() => {
-    setHeaderTitleDraft(session.title);
-    setEditingHeaderTitle(false);
     setSystemOpen(session.systemInstruction.trim().length > 0);
   }, [session.id]);
 
@@ -114,69 +105,16 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     setExpandedThoughts((prev) => ({ ...prev, [turnId]: !prev[turnId] }));
   };
 
-  const commitHeaderTitle = () => {
-    const trimmed = headerTitleDraft.trim();
-    if (trimmed && trimmed !== session.title) {
-      onRenameSession(trimmed);
-    } else {
-      setHeaderTitleDraft(session.title);
-    }
-    setEditingHeaderTitle(false);
-  };
-
   return (
-    <div className="flex-1 min-w-0 h-full flex flex-col bg-[#0B0D11]">
-      {/* Clean 3-Zone Top Bar */}
-      <header className="h-12 shrink-0 px-3.5 border-b border-[#232834] bg-[#0E1117] flex items-center justify-between gap-3">
-        {/* Left: Sidebar toggle + Session title */}
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            title={sidebarCollapsed ? 'Show History' : 'Hide History'}
-            aria-label={sidebarCollapsed ? 'Show History' : 'Hide History'}
-            className="w-8 h-8 inline-flex items-center justify-center rounded-md border border-[#232834] bg-[#12151B] text-[#9CA3AF] hover:text-white transition-colors shrink-0 cursor-pointer"
-          >
-            <PanelLeft className="w-4 h-4" />
-          </button>
-
-          <BrandLogo className="w-5 h-5 shrink-0" />
-
-          {editingHeaderTitle ? (
-            <input
-              type="text"
-              autoFocus
-              value={headerTitleDraft}
-              onChange={(e) => setHeaderTitleDraft(e.target.value)}
-              onBlur={commitHeaderTitle}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') commitHeaderTitle();
-                if (e.key === 'Escape') {
-                  setHeaderTitleDraft(session.title);
-                  setEditingHeaderTitle(false);
-                }
-              }}
-              className="h-7 px-2 rounded bg-[#0B0D11] border border-[#4F8BFF] text-xs font-medium text-white focus:outline-none min-w-[140px]"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => setEditingHeaderTitle(true)}
-              title="Click to rename prompt"
-              className="font-display text-xs font-semibold text-white truncate max-w-[220px] hover:text-[#93C5FD] transition-colors text-left cursor-pointer"
-            >
-              {session.title}
-            </button>
-          )}
-        </div>
-
-        {/* Center: Model & Thinking Controls */}
-        <div className="flex items-center gap-2 shrink-0">
+    <div className="flex-1 min-h-0 flex flex-col bg-[#0B0D11]">
+      {/* Workbench Model, Thinking & System Instruction Strip */}
+      <div className="h-11 shrink-0 px-3.5 border-b border-[#232834] bg-[#12151B] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
           <select
             aria-label="Gemini Model"
             value={session.model}
             onChange={(e) => onChangeModel(e.target.value as GeminiModelId)}
-            className="h-8 px-2.5 rounded-md bg-[#12151B] border border-[#232834] text-xs font-medium text-[#F3F4F6] focus:outline-none focus:border-[#4F8BFF] cursor-pointer"
+            className="h-7 px-2.5 rounded-md bg-[#0B0D11] border border-[#232834] text-xs font-medium text-[#F3F4F6] focus:outline-none focus:border-[#4F8BFF] cursor-pointer"
           >
             {GEMINI_MODELS.map((m) => (
               <option key={m.id} value={m.id}>
@@ -189,7 +127,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
             aria-label="Thinking Depth"
             value={activeThinking}
             onChange={(e) => onChangeThinkingLevel(e.target.value as ThinkingLevelOption)}
-            className="h-8 px-2 rounded-md bg-[#12151B] border border-[#232834] font-mono text-[11px] text-[#9CA3AF] focus:outline-none focus:border-[#4F8BFF] cursor-pointer"
+            className="h-7 px-2 rounded-md bg-[#0B0D11] border border-[#232834] font-mono text-[11px] text-[#9CA3AF] focus:outline-none focus:border-[#4F8BFF] cursor-pointer"
             title="Reasoning Depth"
           >
             {modelSpec.supportedThinking.map((lvl) => (
@@ -200,44 +138,19 @@ export const Workbench: React.FC<WorkbenchProps> = ({
           </select>
         </div>
 
-        {/* Right: System Instructions toggle, Settings, New Prompt */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setSystemOpen((o) => !o)}
-            className={`h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md border text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              systemOpen || session.systemInstruction.trim().length > 0
-                ? 'border-[#4F8BFF]/60 bg-[#4F8BFF]/10 text-white'
-                : 'border-[#232834] bg-[#12151B] text-[#9CA3AF] hover:text-white'
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[#4F8BFF]" />
-            <span className="hidden md:inline">System Instructions</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            title="Desktop & API Settings"
-            aria-label="Desktop & API Settings"
-            className="relative w-8 h-8 inline-flex items-center justify-center rounded-md border border-[#232834] bg-[#12151B] text-[#9CA3AF] hover:text-white transition-colors shrink-0 cursor-pointer"
-          >
-            <Settings className="w-4 h-4" />
-            {isDesktop && !hasApiKey && (
-              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#D97706]" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onNewSession}
-            className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md bg-[#181C24] hover:bg-[#232834] border border-[#2A3140] text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#4F8BFF]" />
-            <span className="hidden sm:inline">New</span>
-          </button>
-        </div>
-      </header>
+        <button
+          type="button"
+          onClick={() => setSystemOpen((o) => !o)}
+          className={`h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            systemOpen || session.systemInstruction.trim().length > 0
+              ? 'border-[#4F8BFF]/60 bg-[#4F8BFF]/10 text-white'
+              : 'border-[#232834] bg-[#0B0D11] text-[#9CA3AF] hover:text-white'
+          }`}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5 text-[#4F8BFF]" />
+          <span>System Instructions</span>
+        </button>
+      </div>
 
       {/* Collapsible Per-Session System Instructions */}
       {systemOpen && (
@@ -269,28 +182,38 @@ export const Workbench: React.FC<WorkbenchProps> = ({
       {/* Main Conversation Stream */}
       <div className="flex-1 overflow-y-auto px-4 py-6">
         <div className="max-w-3xl mx-auto space-y-6">
-          {/* Missing API Key Setup Notice inside Windows Desktop */}
-          {isDesktop && !hasApiKey && (
-            <div className="rounded-xl border border-[#2A364F] bg-[#12151B] p-4 flex items-center justify-between gap-4">
+          {/* Account / Key Setup Prompt inside Windows Desktop */}
+          {isDesktop && !hasWorkbenchCredential && (
+            <div className="rounded-xl border border-[#2A364F] bg-[#12151B] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3">
-                <KeyRound className="w-4 h-4 text-[#4F8BFF] mt-0.5 shrink-0" />
+                <UserCheck className="w-4 h-4 text-[#4F8BFF] mt-0.5 shrink-0" />
                 <div className="space-y-0.5">
                   <div className="text-xs font-semibold text-white">
-                    Add your Gemini API key to start prompting
+                    Direct API Workbench requires an API Key or Google OAuth Client
                   </div>
                   <p className="text-xs text-[#9CA3AF]">
-                    Stored natively in Windows Credential Manager—requests go straight from your PC
-                    to Google.
+                    Want your Google Pro plan quota without API billing? Use the embedded{' '}
+                    <span className="text-white font-medium">AI Studio</span> or{' '}
+                    <span className="text-white font-medium">Gemini Pro</span> tabs instead.
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="h-8 px-3 rounded-lg bg-[#4F8BFF] hover:bg-[#6BA0FF] text-xs font-medium text-white whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Add API Key
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onSwitchToEmbedded('aistudio')}
+                  className="h-8 px-3 rounded-lg border border-[#232834] bg-[#181C24] hover:border-[#4F8BFF] text-xs font-medium text-white whitespace-nowrap cursor-pointer"
+                >
+                  Use AI Studio Pool
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="h-8 px-3 rounded-lg bg-[#4F8BFF] hover:bg-[#6BA0FF] text-xs font-medium text-white whitespace-nowrap cursor-pointer"
+                >
+                  API / OAuth Settings
+                </button>
+              </div>
             </div>
           )}
 
@@ -300,7 +223,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
                 <div className="flex items-center gap-2.5">
                   <BrandLogo className="w-7 h-7" />
                   <h1 className="font-display text-xl font-semibold text-white tracking-tight">
-                    G AI Studio
+                    API Workbench
                   </h1>
                 </div>
                 <p className="text-sm text-[#9CA3AF] max-w-xl">
@@ -467,6 +390,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
             <div className="pt-2 flex items-center justify-between gap-2 border-t border-[#232834]/70 mt-1">
               <div className="text-[11px] font-mono text-[#6B7280] truncate">
                 {modelSpec.id}
+                {oauthProfile ? ` · ${oauthProfile.email}` : ''}
                 {session.systemInstruction.trim() ? ' · system instruction active' : ''}
               </div>
 

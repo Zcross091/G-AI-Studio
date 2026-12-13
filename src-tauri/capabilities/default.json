@@ -5,6 +5,9 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "core:window:default",
+    "core:webview:allow-create-webview",
+    "core:webview:allow-clear-all-browsing-data",
     "autostart:allow-enable",
     "autostart:allow-disable",
     "autostart:allow-is-enabled"

@@ -12,6 +12,10 @@ export type ThinkingLevelOption =
   | 'HIGH'
   | 'XHIGH';
 
+export type WorkbenchAuthMode = 'apiKey' | 'oauth';
+export type EmbeddedPool = 'aistudio' | 'gemini';
+export type StudioMode = EmbeddedPool | 'workbench';
+
 export interface GeminiModelSpec {
   id: GeminiModelId;
   label: string;
@@ -71,6 +75,12 @@ export interface Session {
   messages: MessageTurn[];
 }
 
+export interface OAuthProfile {
+  email: string;
+  name?: string;
+  picture?: string;
+}
+
 export interface AppPreferences {
   summonShortcut: string;
   alwaysOnTop: boolean;
@@ -78,6 +88,10 @@ export interface AppPreferences {
   minimizeToTray: boolean;
   defaultModel: GeminiModelId;
   sidebarCollapsed: boolean;
+  authMode: WorkbenchAuthMode;
+  oauthClientId: string;
+  gcpProjectId: string;
+  studioMode: StudioMode;
 }
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
@@ -87,10 +101,15 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   minimizeToTray: true,
   defaultModel: 'gemini-4-hydrogen',
   sidebarCollapsed: false,
+  authMode: 'apiKey',
+  oauthClientId: '',
+  gcpProjectId: '',
+  studioMode: 'aistudio',
 };
 
 export interface AppBootstrapState {
   hasApiKey: boolean;
+  oauthProfile?: OAuthProfile | null;
   preferences: AppPreferences;
   sessions: Session[];
   shortcutError?: string | null;

@@ -4,10 +4,11 @@ use std::path::PathBuf;
 use keyring::Entry;
 use tauri::{AppHandle, Manager};
 
-use crate::models::{AppPreferences, Session};
+use crate::models::{AppPreferences, Session, StoredOAuthCredentials};
 
 const KEYRING_SERVICE: &str = "app.gaistudio.desktop";
-const KEYRING_ACCOUNT: &str = "gemini_api_key";
+const KEYRING_API_KEY_ACCOUNT: &str = "gemini_api_key";
+const KEYRING_OAUTH_ACCOUNT: &str = "google_oauth_credentials";
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -68,23 +69,23 @@ pub fn save_preferences(app: &AppHandle, prefs: &AppPreferences) -> Result<(), S
     atomic_write(&path, &json)
 }
 
-fn keyring_entry() -> Result<Entry, String> {
-    Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+fn keyring_entry(account: &str) -> Result<Entry, String> {
+    Entry::new(KEYRING_SERVICE, account)
         .map_err(|e| format!("Windows Credential Manager unavailable: {e}"))
 }
 
 pub fn has_api_key() -> bool {
-    match keyring_entry() {
+    match keyring_entry(KEYRING_API_KEY_ACCOUNT) {
         Ok(entry) => matches!(entry.get_password(), Ok(val) if !val.trim().is_empty()),
         Err(_) => false,
     }
 }
 
 pub fn read_api_key() -> Result<String, String> {
-    let entry = keyring_entry()?;
+    let entry = keyring_entry(KEYRING_API_KEY_ACCOUNT)?;
     let val = entry.get_password().map_err(|e| match e {
         keyring::Error::NoEntry => {
-            "No Gemini API key saved yet. Open Settings to add your personal Gemini API key."
+            "No Gemini API key saved yet. Open Settings to add your personal Gemini API key or sign in with Google."
                 .to_string()
         }
         other => format!("Failed to read Gemini API key from Windows Credential Manager: {other}"),
@@ -103,18 +104,43 @@ pub fn save_api_key(api_key: &str) -> Result<(), String> {
     if trimmed.is_empty() {
         return Err("API key cannot be empty.".to_string());
     }
-    let entry = keyring_entry()?;
+    let entry = keyring_entry(KEYRING_API_KEY_ACCOUNT)?;
     entry
         .set_password(trimmed)
         .map_err(|e| format!("Failed to store Gemini API key in Windows Credential Manager: {e}"))
 }
 
 pub fn clear_api_key() -> Result<(), String> {
-    let entry = keyring_entry()?;
+    let entry = keyring_entry(KEYRING_API_KEY_ACCOUNT)?;
     match entry.delete_credential() {
         Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(format!(
             "Failed to clear Gemini API key from Windows Credential Manager: {e}"
+        )),
+    }
+}
+
+pub fn load_oauth_credentials() -> Option<StoredOAuthCredentials> {
+    let entry = keyring_entry(KEYRING_OAUTH_ACCOUNT).ok()?;
+    let raw = entry.get_password().ok()?;
+    serde_json::from_str::<StoredOAuthCredentials>(&raw).ok()
+}
+
+pub fn save_oauth_credentials(creds: &StoredOAuthCredentials) -> Result<(), String> {
+    let entry = keyring_entry(KEYRING_OAUTH_ACCOUNT)?;
+    let json = serde_json::to_string(creds)
+        .map_err(|e| format!("Failed to serialize OAuth credentials: {e}"))?;
+    entry
+        .set_password(&json)
+        .map_err(|e| format!("Failed to store Google OAuth tokens in Windows Credential Manager: {e}"))
+}
+
+pub fn clear_oauth_credentials() -> Result<(), String> {
+    let entry = keyring_entry(KEYRING_OAUTH_ACCOUNT)?;
+    match entry.delete_credential() {
+        Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!(
+            "Failed to clear Google OAuth tokens from Windows Credential Manager: {e}"
         )),
     }
 }
