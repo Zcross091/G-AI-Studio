@@ -161,6 +161,14 @@ export const DesktopShortcutsView: React.FC<DesktopShortcutsViewProps> = ({
           </div>
         </div>
 
+        <figure className="overflow-hidden rounded-xl border border-[#232834]">
+          <img
+            src="images/feature-desktop.jpg"
+            alt="G AI Studio summoned above a desktop workspace with a code editor and 3D viewport"
+            className="w-full"
+          />
+        </figure>
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Interactive Keybinding Recorder */}
           <section className="rounded-xl border border-[#232834] bg-[#12151B] p-5 space-y-4">

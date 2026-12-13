@@ -10,6 +10,7 @@ const toc = [
   { id: 'features', label: 'Requesting features' },
   { id: 'conduct', label: 'Conduct' },
   { id: 'license', label: 'License for contributions' },
+  { id: 'gallery', label: 'See it in action' },
 ];
 
 export default function ContributingPage() {
@@ -130,6 +131,56 @@ bun run dev                 # web app + API server on http://localhost:3000`}
           <a href="#/license" className={linkClass}>MIT License</a> that covers this project,
           unless you state otherwise in your pull request.
         </p>
+      </Section>
+
+      <Section id="gallery" index={8} title="See G AI Studio in action">
+        <p>
+          A visual tour of the surfaces you would be working on. The workbench, image studio,
+          and Workspace drawer are the main areas contributors touch, and the desktop builds
+          package the same interface for macOS, Windows, and Linux.
+        </p>
+        <div className="space-y-6 pt-2">
+          <figure>
+            <img
+              src="images/feature-workbench.jpg"
+              alt="G AI Studio workbench with streaming Gemini responses and session history"
+              className="w-full rounded-xl border border-[#232834]"
+            />
+            <figcaption className="mt-2 text-xs text-[#64748B]">
+              Gemini workbench — streaming responses, thinking summaries, and grounded answers.
+            </figcaption>
+          </figure>
+          <figure>
+            <img
+              src="images/feature-image-studio.jpg"
+              alt="G AI Studio image studio generating a landscape artwork"
+              className="w-full rounded-xl border border-[#232834]"
+            />
+            <figcaption className="mt-2 text-xs text-[#64748B]">
+              Image studio — 1K to 4K generation across eight aspect ratios.
+            </figcaption>
+          </figure>
+          <figure>
+            <img
+              src="images/feature-workspace.jpg"
+              alt="Google Workspace drawer with documents, mail, calendar, and tasks"
+              className="w-full rounded-xl border border-[#232834]"
+            />
+            <figcaption className="mt-2 text-xs text-[#64748B]">
+              Workspace drawer — Drive, Gmail, Docs, Calendar, and more in one place.
+            </figcaption>
+          </figure>
+          <figure>
+            <img
+              src="images/feature-desktop.jpg"
+              alt="G AI Studio summoned over a desktop workspace with a code editor and 3D viewport"
+              className="w-full rounded-xl border border-[#232834]"
+            />
+            <figcaption className="mt-2 text-xs text-[#64748B]">
+              Desktop companion — summon the app over your IDE or 3D viewport with a shortcut.
+            </figcaption>
+          </figure>
+        </div>
       </Section>
     </LegalLayout>
   );
