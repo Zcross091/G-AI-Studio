@@ -65,7 +65,6 @@ jobs:
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
-          uploadUpdaterJson: true
 
       # Manual runs (not from a tag): build only, no publishing.
       - name: Build Tauri Windows installer (.exe)
