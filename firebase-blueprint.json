@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "PromptTemplate": {
+      "title": "PromptTemplate",
+      "description": "A reusable StudioDesk system instruction and prompt preset synced across desktop windows.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["blender", "coding", "reasoning", "workspace", "general"]
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "gemini-4-hydrogen",
+            "gemini-4-neon",
+            "gemini-4-carbon",
+            "gemini-3.5-flash-lite"
+          ]
+        },
+        "systemInstruction": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "promptBody": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "category",
+        "model",
+        "systemInstruction",
+        "promptBody",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspacePin": {
+      "title": "WorkspacePin",
+      "description": "A bookmarked Google Workspace item pinned for quick attachment into prompts.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "service": {
+          "type": "string",
+          "enum": [
+            "drive",
+            "docs",
+            "sheets",
+            "slides",
+            "gmail",
+            "calendar",
+            "tasks",
+            "keep",
+            "forms",
+            "chat",
+            "meet",
+            "contacts"
+          ]
+        },
+        "externalId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "snippet": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "service",
+        "externalId",
+        "title",
+        "snippet",
+        "url",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KeepNote": {
+      "title": "KeepNote",
+      "description": "A StudioDesk quick note synced in real time for the Keep Workspace drawer tab.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 6000
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "body", "pinned", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/PromptTemplate" },
+      "description": "User-owned pinned prompt templates synced across StudioDesk windows."
+    },
+    "/users/{userId}/workspacePins/{pinId}": {
+      "schema": { "$ref": "#/entities/WorkspacePin" },
+      "description": "User-owned pinned Google Workspace context items."
+    },
+    "/users/{userId}/keepNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/KeepNote" },
+      "description": "User-owned quick notes surfaced in the Keep drawer tab."
+    }
+  }
+}

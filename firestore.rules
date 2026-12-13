@@ -1,0 +1,155 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net — default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPromptTemplate(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'category', 'model', 'systemInstruction', 'promptBody', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'category', 'model', 'systemInstruction', 'promptBody', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.category is string && data.category in ['blender', 'coding', 'reasoning', 'workspace', 'general']
+        && data.model is string && data.model in ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.5-flash-lite']
+        && data.systemInstruction is string && data.systemInstruction.size() <= 4000
+        && data.promptBody is string && data.promptBody.size() >= 1 && data.promptBody.size() <= 8000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspacePin(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'service', 'externalId', 'title', 'snippet', 'url', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'service', 'externalId', 'title', 'snippet', 'url', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data['service'] is string
+        && data['service'] in ['drive', 'docs', 'sheets', 'slides', 'gmail', 'calendar', 'tasks', 'keep', 'forms', 'chat', 'meet', 'contacts']
+        && data.externalId is string && data.externalId.size() >= 1 && data.externalId.size() <= 256
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.snippet is string && data.snippet.size() <= 2000
+        && data.url is string && data.url.size() <= 512
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKeepNote(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'body', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'body', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.body is string && data.body.size() <= 6000
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/templates/{templateId} {
+      allow get: if isOwner(userId) && isValidId(templateId) && existing().ownerId == request.auth.uid;
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(templateId)
+        && isValidPromptTemplate(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(templateId)
+        && isValidPromptTemplate(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'model', 'systemInstruction', 'promptBody', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(templateId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/workspacePins/{pinId} {
+      allow get: if isOwner(userId) && isValidId(pinId) && existing().ownerId == request.auth.uid;
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(pinId)
+        && isValidWorkspacePin(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(pinId)
+        && isValidWorkspacePin(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'snippet', 'url', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(pinId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/keepNotes/{noteId} {
+      allow get: if isOwner(userId) && isValidId(noteId) && existing().ownerId == request.auth.uid;
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(noteId)
+        && isValidKeepNote(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(noteId)
+        && isValidKeepNote(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'body', 'pinned', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(noteId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}
