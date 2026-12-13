@@ -9,7 +9,8 @@ export default defineConfig(() => {
   return {
     // Electron loads dist/index.html over file://, so asset URLs must be
     // relative in desktop builds. The web/PWA build keeps the default '/'.
-    base: process.env.ELECTRON_BUILD === 'true' ? './' : '/',
+    base:
+      process.env.ELECTRON_BUILD === 'true' || process.env.PAGES_BUILD === 'true' ? './' : '/',
     plugins: [
       react(),
       tailwindcss(),
