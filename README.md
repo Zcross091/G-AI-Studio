@@ -19,8 +19,13 @@
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/workbench.png" alt="G AI Studio API Workbench — streamed Gemini response with reasoning trace, Markdown code block, local history sidebar, and per-session system instructions" width="960" />
+</p>
+
+<p align="center">
   <a href="#overview">Overview</a> ·
   <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
   <a href="#getting-started">Getting Started</a> ·
   <a href="#scripts">Scripts</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -66,6 +71,47 @@ resident in the system tray behind a global summon hotkey.
 - **Signed in-app updates** — on startup the app checks GitHub Releases, runs an explicit
   semver version match, and offers to install the new signed build in place (see
   [Auto-Updates](#auto-updates)).
+
+## Screenshots
+
+The API Workbench is the core of the app — streamed answers with a reasoning trace, Markdown
+rendering with copyable code blocks, per-session system instructions, and local history in
+the sidebar.
+
+<p align="center">
+  <img src="docs/screenshots/workbench.png" alt="G AI Studio API Workbench showing a streamed Gemini response with reasoning trace, Markdown formatting, a copyable Rust code block, system instructions, and local history" width="920" />
+</p>
+
+<p align="center"><em>API Workbench — model and thinking controls, reasoning trace, Markdown with copyable code, and local history.</em></p>
+
+AI Studio and Gemini Pro run as embedded pools in the same window. When a quota pool is
+exhausted, one click copies your project brief and hands you off to the fresh pool.
+
+<p align="center">
+  <img src="docs/screenshots/embedded-pools.png" alt="Embedded Google AI Studio and Gemini Pro pools with copy-brief handoff and quota-pool switching" width="920" />
+</p>
+
+<p align="center"><em>Embedded pools — AI Studio and Gemini Pro in one window. Browser preview shown; the desktop build mounts the live pages in WebView2.</em></p>
+
+Settings cover Google sessions, OAuth and the API key vault, the summon hotkey, window
+behavior, and signed in-app updates.
+
+<table>
+  <tr>
+    <td align="center" valign="top">
+      <img src="docs/screenshots/settings.png" alt="Settings dialog with Google sessions, OAuth client fields, personal Gemini API key vault, and global summon hotkey" width="420" /><br />
+      <em>Credentials, OAuth &amp; summon hotkey</em>
+    </td>
+    <td align="center" valign="top">
+      <img src="docs/screenshots/settings-updates.png" alt="Settings dialog scrolled to window behavior and the Application Updates section with Check for Updates and Release Notes actions" width="420" /><br />
+      <em>Window behavior &amp; Application Updates</em>
+    </td>
+  </tr>
+</table>
+
+> Screenshots show the browser preview with demo conversations — no account data, API keys, or
+> personal prompts are pictured. In the installed Windows build the embedded pools mount live
+> and in-app installs are enabled.
 
 ## Getting Started
 
@@ -159,6 +205,7 @@ npm run tauri:build  # produces the NSIS installer under src-tauri/target/releas
 │   ├── icons/            # Bundle icons
 │   └── src/              # gemini.rs · oauth.rs · storage.rs · models.rs · lib.rs
 ├── public/               # Static assets (app icon, embedded-pool imagery)
+├── docs/screenshots/     # README screenshots (browser preview, demo data)
 ├── .github/workflows/    # Windows build + signed release pipelines
 └── index.html            # Bare Vite/Tauri entry shell
 ```
