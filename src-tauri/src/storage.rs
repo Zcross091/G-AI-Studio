@@ -1,10 +1,11 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
 use keyring::Entry;
 use tauri::{AppHandle, Manager};
 
-use crate::models::{AppPreferences, Session, StoredOAuthCredentials};
+use crate::models::{AppPreferences, McpServerConfig, Session, StoredOAuthCredentials};
 
 const KEYRING_SERVICE: &str = "app.gaistudio.desktop";
 const KEYRING_API_KEY_ACCOUNT: &str = "gemini_api_key";
@@ -66,6 +67,112 @@ pub fn save_preferences(app: &AppHandle, prefs: &AppPreferences) -> Result<(), S
     let path = dir.join("preferences.json");
     let json = serde_json::to_string_pretty(prefs)
         .map_err(|e| format!("Failed to serialize preferences: {e}"))?;
+    atomic_write(&path, &json)
+}
+
+pub fn default_mcp_presets() -> Vec<McpServerConfig> {
+    vec![
+        McpServerConfig {
+            id: "preset-roblox".to_string(),
+            name: "Roblox Studio".to_string(),
+            preset_kind: "roblox".to_string(),
+            transport: "http".to_string(),
+            enabled: false,
+            url: "http://127.0.0.1:44755/mcp".to_string(),
+            headers: HashMap::new(),
+            command: String::new(),
+            args: Vec::new(),
+            env: HashMap::new(),
+            cwd: String::new(),
+            tool_policies: HashMap::new(),
+            discovered_tools: Vec::new(),
+            last_status: "disconnected".to_string(),
+            last_error: None,
+            last_latency_ms: None,
+        },
+        McpServerConfig {
+            id: "preset-godot".to_string(),
+            name: "Godot 4".to_string(),
+            preset_kind: "godot".to_string(),
+            transport: "http".to_string(),
+            enabled: false,
+            url: "http://127.0.0.1:6505/mcp".to_string(),
+            headers: HashMap::new(),
+            command: String::new(),
+            args: Vec::new(),
+            env: HashMap::new(),
+            cwd: String::new(),
+            tool_policies: HashMap::new(),
+            discovered_tools: Vec::new(),
+            last_status: "disconnected".to_string(),
+            last_error: None,
+            last_latency_ms: None,
+        },
+        McpServerConfig {
+            id: "preset-unity".to_string(),
+            name: "Unity Editor".to_string(),
+            preset_kind: "unity".to_string(),
+            transport: "http".to_string(),
+            enabled: false,
+            url: "http://127.0.0.1:6506/mcp".to_string(),
+            headers: HashMap::new(),
+            command: String::new(),
+            args: Vec::new(),
+            env: HashMap::new(),
+            cwd: String::new(),
+            tool_policies: HashMap::new(),
+            discovered_tools: Vec::new(),
+            last_status: "disconnected".to_string(),
+            last_error: None,
+            last_latency_ms: None,
+        },
+        McpServerConfig {
+            id: "preset-unreal".to_string(),
+            name: "Unreal Engine".to_string(),
+            preset_kind: "unreal".to_string(),
+            transport: "http".to_string(),
+            enabled: false,
+            url: "http://127.0.0.1:6507/mcp".to_string(),
+            headers: HashMap::new(),
+            command: String::new(),
+            args: Vec::new(),
+            env: HashMap::new(),
+            cwd: String::new(),
+            tool_policies: HashMap::new(),
+            discovered_tools: Vec::new(),
+            last_status: "disconnected".to_string(),
+            last_error: None,
+            last_latency_ms: None,
+        },
+    ]
+}
+
+pub fn load_mcp_servers(app: &AppHandle) -> Vec<McpServerConfig> {
+    let Ok(dir) = data_dir(app) else {
+        return default_mcp_presets();
+    };
+    let path = dir.join("mcp_servers.json");
+    if !path.exists() {
+        let defaults = default_mcp_presets();
+        let _ = save_mcp_servers(app, &defaults);
+        return defaults;
+    }
+    let Ok(raw) = fs::read_to_string(path) else {
+        return default_mcp_presets();
+    };
+    let parsed = serde_json::from_str::<Vec<McpServerConfig>>(&raw).unwrap_or_default();
+    if parsed.is_empty() {
+        default_mcp_presets()
+    } else {
+        parsed
+    }
+}
+
+pub fn save_mcp_servers(app: &AppHandle, servers: &[McpServerConfig]) -> Result<(), String> {
+    let dir = data_dir(app)?;
+    let path = dir.join("mcp_servers.json");
+    let json = serde_json::to_string_pretty(servers)
+        .map_err(|e| format!("Failed to serialize MCP servers: {e}"))?;
     atomic_write(&path, &json)
 }
 

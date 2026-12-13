@@ -4,21 +4,29 @@ import {
   ArrowUp,
   Brain,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
+  Loader2,
+  Plug,
   RotateCcw,
+  ShieldAlert,
   SlidersHorizontal,
   Square,
   UserCheck,
+  XCircle,
 } from 'lucide-react';
 import {
   GEMINI_MODELS,
   getModelSpec,
   type GeminiModelId,
+  type McpServerConfig,
   type OAuthProfile,
   type Session,
   type ThinkingLevelOption,
+  type ToolApprovalDecision,
+  type ToolCallRecord,
 } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -30,6 +38,11 @@ interface WorkbenchProps {
   oauthProfile: OAuthProfile | null;
   isDesktop: boolean;
   summonShortcut: string;
+  mcpServers: McpServerConfig[];
+  useMcpTools: boolean;
+  onToggleUseMcpTools: () => void;
+  onOpenPlugins: () => void;
+  onResolveToolApproval: (approvalId: string, decision: ToolApprovalDecision) => void;
   onOpenSettings: () => void;
   onSwitchToEmbedded: (pool: 'aistudio' | 'gemini') => void;
   onChangeModel: (model: GeminiModelId) => void;
@@ -55,6 +68,11 @@ export const Workbench: React.FC<WorkbenchProps> = ({
   oauthProfile,
   isDesktop,
   summonShortcut,
+  mcpServers,
+  useMcpTools,
+  onToggleUseMcpTools,
+  onOpenPlugins,
+  onResolveToolApproval,
   onOpenSettings,
   onSwitchToEmbedded,
   onChangeModel,
@@ -68,6 +86,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
   const [promptInput, setPromptInput] = useState('');
   const [systemOpen, setSystemOpen] = useState(() => session.systemInstruction.trim().length > 0);
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
+  const [expandedToolCalls, setExpandedToolCalls] = useState<Record<string, boolean>>({});
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
 
   const threadEndRef = useRef<HTMLDivElement | null>(null);
@@ -101,8 +120,15 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     });
   };
 
+  const enabledServers = mcpServers.filter((s) => s.enabled);
+  const enabledToolCount = enabledServers.reduce((acc, s) => acc + s.discoveredTools.length, 0);
+
   const toggleThought = (turnId: string) => {
     setExpandedThoughts((prev) => ({ ...prev, [turnId]: !prev[turnId] }));
+  };
+
+  const toggleToolCall = (callId: string) => {
+    setExpandedToolCalls((prev) => ({ ...prev, [callId]: !prev[callId] }));
   };
 
   return (
@@ -138,18 +164,56 @@ export const Workbench: React.FC<WorkbenchProps> = ({
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setSystemOpen((o) => !o)}
-          className={`h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            systemOpen || session.systemInstruction.trim().length > 0
-              ? 'border-[#4F8BFF]/60 bg-[#4F8BFF]/10 text-white'
-              : 'border-[#232834] bg-[#0B0D11] text-[#9CA3AF] hover:text-white'
-          }`}
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5 text-[#4F8BFF]" />
-          <span>System Instructions</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {enabledServers.length > 0 ? (
+            <button
+              type="button"
+              onClick={onToggleUseMcpTools}
+              title={
+                useMcpTools
+                  ? 'Engine & MCP tools enabled for Gemini function calls'
+                  : 'Engine & MCP tools paused for this prompt'
+              }
+              className={`h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border text-xs transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                useMcpTools
+                  ? 'border-[#16A34A]/60 bg-[#16A34A]/10 text-[#DCFCE7]'
+                  : 'border-[#232834] bg-[#0B0D11] text-[#9CA3AF] hover:text-white'
+              }`}
+            >
+              <Plug
+                className={`w-3.5 h-3.5 ${useMcpTools ? 'text-[#16A34A]' : 'text-[#6B7280]'}`}
+              />
+              <span className="hidden md:inline">
+                {useMcpTools
+                  ? `MCP Tools · ${enabledServers.length} active${enabledToolCount > 0 ? ` (${enabledToolCount})` : ''}`
+                  : 'MCP Tools · Off'}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenPlugins}
+              title="Connect Roblox, Godot, Unity, Unreal Engine, or custom MCP servers"
+              className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#232834] bg-[#0B0D11] text-xs text-[#9CA3AF] hover:text-white hover:border-[#4F8BFF]/60 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Plug className="w-3.5 h-3.5 text-[#4F8BFF]" />
+              <span className="hidden md:inline">Connect Engine / MCP</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSystemOpen((o) => !o)}
+            className={`h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              systemOpen || session.systemInstruction.trim().length > 0
+                ? 'border-[#4F8BFF]/60 bg-[#4F8BFF]/10 text-white'
+                : 'border-[#232834] bg-[#0B0D11] text-[#9CA3AF] hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#4F8BFF]" />
+            <span>System Instructions</span>
+          </button>
+        </div>
       </div>
 
       {/* Collapsible Per-Session System Instructions */}
@@ -328,6 +392,145 @@ export const Workbench: React.FC<WorkbenchProps> = ({
                           {turn.thought}
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {/* Tool Calls & Inline Approval Cards */}
+                  {turn.toolCalls && turn.toolCalls.length > 0 && (
+                    <div className="space-y-2">
+                      {turn.toolCalls.map((tc: ToolCallRecord) => {
+                        const isPending = tc.status === 'pending_approval';
+                        const isExpanded = expandedToolCalls[tc.id] ?? isPending;
+                        const statusColor =
+                          tc.status === 'completed'
+                            ? 'text-[#16A34A]'
+                            : tc.status === 'pending_approval'
+                              ? 'text-[#FBBF24]'
+                              : tc.status === 'running'
+                                ? 'text-[#4F8BFF]'
+                                : 'text-[#FCA5A5]';
+
+                        return (
+                          <div
+                            key={tc.id}
+                            className={`rounded-lg border overflow-hidden ${
+                              isPending
+                                ? 'border-[#D97706]/60 bg-[#D97706]/10'
+                                : 'border-[#232834] bg-[#0B0D11]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleToolCall(tc.id)}
+                              className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#181C24]/50"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {tc.status === 'running' ? (
+                                  <Loader2 className="w-3.5 h-3.5 text-[#4F8BFF] animate-spin shrink-0" />
+                                ) : tc.status === 'pending_approval' ? (
+                                  <ShieldAlert className="w-3.5 h-3.5 text-[#FBBF24] shrink-0" />
+                                ) : tc.status === 'completed' ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                                ) : (
+                                  <XCircle className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
+                                )}
+                                <span className="text-[11.5px] font-medium text-[#D1D5DB] truncate">
+                                  {tc.serverName}
+                                </span>
+                                <span className="text-[#6B7280]">·</span>
+                                <span className="font-mono text-[11.5px] text-white truncate">
+                                  {tc.toolName}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className={`font-mono text-[11px] ${statusColor}`}>
+                                  {tc.status === 'pending_approval'
+                                    ? 'Approval Required'
+                                    : tc.status === 'running'
+                                      ? 'Running'
+                                      : tc.status === 'completed'
+                                        ? 'Done'
+                                        : tc.status === 'denied'
+                                          ? 'Denied'
+                                          : 'Error'}
+                                </span>
+                                {isExpanded ? (
+                                  <ChevronDown className="w-3.5 h-3.5 text-[#6B7280]" />
+                                ) : (
+                                  <ChevronRight className="w-3.5 h-3.5 text-[#6B7280]" />
+                                )}
+                              </div>
+                            </button>
+
+                            {isExpanded && (
+                              <div className="px-3 pb-3 pt-2 border-t border-[#232834]/80 space-y-2.5 text-xs">
+                                <div className="space-y-1">
+                                  <div className="text-[10.5px] font-mono uppercase tracking-wider text-[#6B7280]">
+                                    Arguments
+                                  </div>
+                                  <pre className="p-2 rounded bg-[#0B0D11] border border-[#232834] font-mono text-[11px] text-[#D1D5DB] overflow-x-auto whitespace-pre-wrap">
+                                    {JSON.stringify(tc.args ?? {}, null, 2)}
+                                  </pre>
+                                </div>
+
+                                {isPending && (
+                                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[11.5px] text-[#FDE68A]">
+                                      This edit action modifies project state. Allow execution?
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => onResolveToolApproval(tc.id, 'allow_once')}
+                                        className="h-7 px-2.5 rounded-md bg-[#4F8BFF] hover:bg-[#6BA0FF] text-[11.5px] font-medium text-white cursor-pointer"
+                                      >
+                                        Allow Once
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onResolveToolApproval(tc.id, 'always_allow')}
+                                        className="h-7 px-2.5 rounded-md border border-[#2A364F] bg-[#181C24] hover:border-[#4F8BFF] text-[11.5px] font-medium text-white cursor-pointer"
+                                      >
+                                        Always Allow Tool
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onResolveToolApproval(tc.id, 'deny')}
+                                        className="h-7 px-2.5 rounded-md border border-[#DC2626]/50 bg-[#DC2626]/20 hover:bg-[#DC2626]/30 text-[11.5px] font-medium text-[#FCA5A5] cursor-pointer"
+                                      >
+                                        Deny
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {tc.output && (
+                                  <div className="space-y-1">
+                                    <div className="text-[10.5px] font-mono uppercase tracking-wider text-[#6B7280]">
+                                      Result
+                                    </div>
+                                    <pre className="p-2 max-h-48 overflow-auto rounded bg-[#0B0D11] border border-[#232834] font-mono text-[11px] text-[#BBF7D0] whitespace-pre-wrap">
+                                      {tc.output}
+                                    </pre>
+                                  </div>
+                                )}
+
+                                {tc.error && (
+                                  <div className="space-y-1">
+                                    <div className="text-[10.5px] font-mono uppercase tracking-wider text-[#FCA5A5]">
+                                      Error
+                                    </div>
+                                    <pre className="p-2 rounded bg-[#0B0D11] border border-[#DC2626]/40 font-mono text-[11px] text-[#FCA5A5] whitespace-pre-wrap">
+                                      {tc.error}
+                                    </pre>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 

@@ -1,11 +1,15 @@
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex as StdMutex};
 
 use futures_util::StreamExt;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{oneshot, Mutex};
 
-use crate::models::{GeminiStreamEvent, GeminiStreamRequest};
+use crate::mcp::{self, SharedRobloxRelay};
+use crate::models::{
+    GeminiStreamEvent, GeminiStreamRequest, McpServerConfig, ToolCallRecord,
+};
 use crate::{oauth, storage};
 
 pub struct ActiveStreamHandle {
@@ -15,12 +19,39 @@ pub struct ActiveStreamHandle {
 
 pub type SharedStreamHandle = Arc<Mutex<Option<ActiveStreamHandle>>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolApprovalDecision {
+    AllowOnce,
+    AlwaysAllow,
+    Deny,
+}
+
+pub type PendingToolApprovals = Arc<Mutex<HashMap<String, oneshot::Sender<ToolApprovalDecision>>>>;
+
+pub fn new_pending_approvals() -> PendingToolApprovals {
+    Arc::new(Mutex::new(HashMap::new()))
+}
+
 enum GeminiCredential {
     ApiKey(String),
     OAuthBearer {
         token: String,
         gcp_project_id: Option<String>,
     },
+}
+
+#[derive(Clone)]
+struct ToolDispatchTarget {
+    server: McpServerConfig,
+    tool_name: String,
+    auto_allow: bool,
+}
+
+struct PendingFunctionCall {
+    call_id: Option<String>,
+    record_id: String,
+    gemini_name: String,
+    args: Value,
 }
 
 fn sanitize_model(model: &str) -> &str {
@@ -37,9 +68,18 @@ fn sanitize_thinking_level(model: &str, level: Option<&str>) -> Option<&'static 
     let raw = level?.trim().to_uppercase();
     match (model, raw.as_str()) {
         ("gemini-4-hydrogen" | "gemini-4-neon", "XHIGH") => Some("XHIGH"),
-        ("gemini-4-hydrogen" | "gemini-4-neon" | "gemini-4-carbon" | "gemini-3.5-flash-lite", "HIGH") => Some("HIGH"),
-        ("gemini-4-hydrogen" | "gemini-4-neon" | "gemini-4-carbon" | "gemini-3.5-flash-lite", "MEDIUM") => Some("MEDIUM"),
-        ("gemini-4-hydrogen" | "gemini-4-neon" | "gemini-4-carbon" | "gemini-3.5-flash-lite", "LOW") => Some("LOW"),
+        (
+            "gemini-4-hydrogen" | "gemini-4-neon" | "gemini-4-carbon" | "gemini-3.5-flash-lite",
+            "HIGH",
+        ) => Some("HIGH"),
+        (
+            "gemini-4-hydrogen" | "gemini-4-neon" | "gemini-4-carbon" | "gemini-3.5-flash-lite",
+            "MEDIUM",
+        ) => Some("MEDIUM"),
+        (
+            "gemini-4-hydrogen" | "gemini-4-neon" | "gemini-4-carbon" | "gemini-3.5-flash-lite",
+            "LOW",
+        ) => Some("LOW"),
         ("gemini-3.5-flash-lite", "MINIMAL") => Some("MINIMAL"),
         _ => None,
     }
@@ -58,11 +98,13 @@ fn format_api_error(status: u16, body: &str, using_oauth: bool) -> String {
 
         if status == 401 || (using_oauth && status == 403) {
             return format!(
-                "Google OAuth authorization error ({status} {api_status}). Verify that Generative Language API is enabled on your Google Cloud project (or open Google Pro Window to use your consumer Google AI Pro subscription directly). {msg}"
+                "Google OAuth authorization error ({status} {api_status}). Verify that Generative Language API is enabled on your Google Cloud project (or use the AI Studio / Gemini Pro tabs directly). {msg}"
             );
         }
 
-        if (status == 400 && api_status == "INVALID_ARGUMENT" && msg.to_lowercase().contains("api key"))
+        if (status == 400
+            && api_status == "INVALID_ARGUMENT"
+            && msg.to_lowercase().contains("api key"))
             || msg.to_lowercase().contains("api_key_invalid")
             || status == 403
         {
@@ -72,7 +114,7 @@ fn format_api_error(status: u16, body: &str, using_oauth: bool) -> String {
         }
         if status == 429 {
             return format!(
-                "Rate limit or quota reached (429 RESOURCE_EXHAUSTED). Wait briefly or use Google Pro Window for your consumer Pro plan quota. {msg}"
+                "Rate limit or quota reached (429 RESOURCE_EXHAUSTED). Switch to the Gemini Pro tab or wait briefly. {msg}"
             );
         }
         if status == 404 {
@@ -91,9 +133,170 @@ fn emit_stream_event(app: &AppHandle, event: GeminiStreamEvent) {
     let _ = app.emit("gemini:stream", event);
 }
 
+fn map_schema_type(raw: &Value) -> &'static str {
+    let s = if let Some(str_val) = raw.as_str() {
+        str_val.to_lowercase()
+    } else if let Some(arr) = raw.as_array() {
+        arr.iter()
+            .filter_map(|v| v.as_str())
+            .find(|t| *t != "null")
+            .unwrap_or("string")
+            .to_lowercase()
+    } else {
+        "object".to_string()
+    };
+
+    match s.as_str() {
+        "string" => "STRING",
+        "number" => "NUMBER",
+        "integer" => "INTEGER",
+        "boolean" => "BOOLEAN",
+        "array" => "ARRAY",
+        _ => "OBJECT",
+    }
+}
+
+fn sanitize_schema_node(node: &Value) -> Option<Value> {
+    let obj = node.as_object()?;
+    let schema_type = map_schema_type(obj.get("type").unwrap_or(&json!("object")));
+
+    let mut out = Map::new();
+    out.insert("type".to_string(), json!(schema_type));
+
+    if let Some(desc) = obj.get("description").and_then(|v| v.as_str()) {
+        if !desc.trim().is_empty() {
+            out.insert("description".to_string(), json!(desc));
+        }
+    }
+
+    if schema_type == "STRING" {
+        if let Some(enums) = obj.get("enum").and_then(|v| v.as_array()) {
+            let strs: Vec<Value> = enums
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| json!(s)))
+                .collect();
+            if !strs.is_empty() {
+                out.insert("enum".to_string(), Value::Array(strs));
+            }
+        }
+    }
+
+    if schema_type == "ARRAY" {
+        let items = obj
+            .get("items")
+            .and_then(sanitize_schema_node)
+            .unwrap_or_else(|| json!({ "type": "STRING" }));
+        out.insert("items".to_string(), items);
+    }
+
+    if schema_type == "OBJECT" {
+        if let Some(props) = obj.get("properties").and_then(|v| v.as_object()) {
+            let mut clean_props = Map::new();
+            for (k, v) in props {
+                if let Some(clean_v) = sanitize_schema_node(v) {
+                    clean_props.insert(k.clone(), clean_v);
+                }
+            }
+            if clean_props.is_empty() {
+                return None;
+            }
+            out.insert("properties".to_string(), Value::Object(clean_props));
+        } else {
+            return None;
+        }
+
+        if let Some(req) = obj.get("required").and_then(|v| v.as_array()) {
+            let valid_req: Vec<Value> = req
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| json!(s)))
+                .collect();
+            if !valid_req.is_empty() {
+                out.insert("required".to_string(), Value::Array(valid_req));
+            }
+        }
+    }
+
+    Some(Value::Object(out))
+}
+
+fn make_gemini_fn_name(used: &mut HashSet<String>, server_id: &str, tool_name: &str) -> String {
+    let clean = |s: &str| -> String {
+        s.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect()
+    };
+    let srv_part: String = clean(server_id).chars().take(16).collect();
+    let tool_part: String = clean(tool_name).chars().take(40).collect();
+    let mut candidate = format!("mcp_{srv_part}_{tool_part}");
+    if candidate.is_empty() {
+        candidate = "mcp_tool".to_string();
+    }
+    if candidate.len() > 64 {
+        candidate.truncate(64);
+    }
+    let base = candidate.clone();
+    let mut counter = 2usize;
+    while used.contains(&candidate) {
+        let suffix = format!("_{counter}");
+        let max_base = 64 - suffix.len();
+        let prefix: String = base.chars().take(max_base).collect();
+        candidate = format!("{prefix}{suffix}");
+        counter += 1;
+    }
+    used.insert(candidate.clone());
+    candidate
+}
+
+fn build_tool_declarations(
+    servers: &[McpServerConfig],
+) -> (Vec<Value>, HashMap<String, ToolDispatchTarget>) {
+    let mut decls = Vec::new();
+    let mut map = HashMap::new();
+    let mut used_names = HashSet::new();
+
+    for srv in servers.iter().filter(|s| s.enabled) {
+        for tool in &srv.discovered_tools {
+            let explicit = srv.tool_policies.get(&tool.name).map(|s| s.as_str());
+            if explicit == Some("deny") {
+                continue;
+            }
+            let gemini_name = make_gemini_fn_name(&mut used_names, &srv.id, &tool.name);
+            let auto_allow = mcp::effective_tool_auto_allow(srv, tool);
+
+            let mut decl = json!({
+                "name": gemini_name,
+                "description": if tool.description.trim().is_empty() {
+                    format!("{} tool {} ({})", srv.name, tool.name, if auto_allow { "read-only" } else { "edit action - requires user approval" })
+                } else {
+                    format!("[{}] {}", srv.name, tool.description.trim())
+                },
+            });
+
+            if let Some(params) = sanitize_schema_node(&tool.input_schema) {
+                decl["parameters"] = params;
+            }
+
+            decls.push(decl);
+            map.insert(
+                gemini_name,
+                ToolDispatchTarget {
+                    server: srv.clone(),
+                    tool_name: tool.name.clone(),
+                    auto_allow,
+                },
+            );
+        }
+    }
+
+    (decls, map)
+}
+
 pub async fn start_stream(
     app: AppHandle,
     active_stream: SharedStreamHandle,
+    pending_approvals: PendingToolApprovals,
+    roblox_relay: SharedRobloxRelay,
+    mcp_servers_state: Arc<StdMutex<Vec<McpServerConfig>>>,
     req: GeminiStreamRequest,
     auth_mode: String,
     gcp_project_id: String,
@@ -133,7 +336,7 @@ pub async fn start_stream(
         });
     }
 
-    let contents: Vec<Value> = req
+    let mut contents: Vec<Value> = req
         .history
         .iter()
         .filter(|turn| !turn.text.trim().is_empty())
@@ -150,36 +353,58 @@ pub async fn start_stream(
         return Err("Cannot send an empty prompt.".to_string());
     }
 
-    let mut payload = json!({
-        "contents": contents
-    });
+    let mut initial_servers = if req.use_mcp_tools {
+        mcp_servers_state
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
-    if !req.system_instruction.trim().is_empty() {
-        payload["systemInstruction"] = json!({
-            "parts": [{ "text": req.system_instruction.trim() }]
-        });
+    // Lazily auto-discover tools on enabled servers that don't have cached tools yet
+    if req.use_mcp_tools {
+        let mut updated_any = false;
+        for srv in initial_servers.iter_mut().filter(|s| s.enabled) {
+            if srv.preset_kind == "roblox" && srv.transport == "http" {
+                let port = url::Url::parse(srv.url.trim())
+                    .ok()
+                    .and_then(|u| u.port_or_known_default())
+                    .unwrap_or(44755);
+                let _ = mcp::ensure_roblox_relay(&roblox_relay, port).await;
+            }
+            if srv.discovered_tools.is_empty() {
+                let res = mcp::test_server_connection(srv, &roblox_relay).await;
+                if res.ok {
+                    srv.discovered_tools = res.tools;
+                    srv.last_status = "connected".to_string();
+                    srv.last_error = None;
+                    srv.last_latency_ms = Some(res.latency_ms);
+                    updated_any = true;
+                }
+            }
+        }
+        if updated_any {
+            if let Ok(mut guard) = mcp_servers_state.lock() {
+                *guard = initial_servers.clone();
+            }
+            let _ = storage::save_mcp_servers(&app, &initial_servers);
+        }
     }
 
-    let mut thinking_cfg = json!({
-        "includeThoughts": true
-    });
-    if let Some(level) = sanitize_thinking_level(&model, req.thinking_level.as_deref()) {
-        thinking_cfg["thinkingLevel"] = json!(level);
-    }
-    payload["generationConfig"] = json!({
-        "thinkingConfig": thinking_cfg
-    });
+    let (tool_decls, dispatch_map) = build_tool_declarations(&initial_servers);
 
     let stream_id = req.stream_id.clone();
     let session_id = req.session_id.clone();
     let turn_id = req.turn_id.clone();
+    let system_instruction = req.system_instruction.clone();
+    let thinking_level = req.thinking_level.clone();
 
     tauri::async_runtime::spawn(async move {
-        let client = reqwest::Client::builder()
+        let client = match reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(180))
-            .build();
-
-        let client = match client {
+            .build()
+        {
             Ok(c) => c,
             Err(e) => {
                 emit_stream_event(
@@ -191,6 +416,7 @@ pub async fn start_stream(
                         kind: "error".to_string(),
                         text: None,
                         error: Some(format!("Failed to initialize HTTPS client: {e}")),
+                        tool_call: None,
                     },
                 );
                 return;
@@ -201,47 +427,86 @@ pub async fn start_stream(
             "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
         );
 
-        let mut request_builder = client
-            .post(&url)
-            .header("Content-Type", "application/json")
-            .json(&payload);
+        let mut aborted = false;
+        let mut tool_call_seq = 0usize;
 
-        match &credential {
-            GeminiCredential::ApiKey(key) => {
-                request_builder = request_builder.header("x-goog-api-key", key);
+        for _step in 0..10 {
+            let mut payload = json!({
+                "contents": contents
+            });
+
+            if !system_instruction.trim().is_empty() {
+                payload["systemInstruction"] = json!({
+                    "parts": [{ "text": system_instruction.trim() }]
+                });
             }
-            GeminiCredential::OAuthBearer {
-                token,
-                gcp_project_id,
-            } => {
-                request_builder = request_builder.bearer_auth(token);
-                if let Some(proj) = gcp_project_id {
-                    request_builder = request_builder.header("x-goog-user-project", proj);
+
+            let mut thinking_cfg = json!({
+                "includeThoughts": true
+            });
+            if let Some(level) = sanitize_thinking_level(&model, thinking_level.as_deref()) {
+                thinking_cfg["thinkingLevel"] = json!(level);
+            }
+            payload["generationConfig"] = json!({
+                "thinkingConfig": thinking_cfg
+            });
+
+            if !tool_decls.is_empty() {
+                payload["tools"] = json!([{ "functionDeclarations": tool_decls }]);
+            }
+
+            let mut request_builder = client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .json(&payload);
+
+            match &credential {
+                GeminiCredential::ApiKey(key) => {
+                    request_builder = request_builder.header("x-goog-api-key", key);
+                }
+                GeminiCredential::OAuthBearer {
+                    token,
+                    gcp_project_id,
+                } => {
+                    request_builder = request_builder.bearer_auth(token);
+                    if let Some(proj) = gcp_project_id {
+                        request_builder = request_builder.header("x-goog-user-project", proj);
+                    }
                 }
             }
-        }
 
-        let response = tokio::select! {
-            _ = &mut cancel_rx => {
-                emit_stream_event(
-                    &app,
-                    GeminiStreamEvent {
-                        stream_id: stream_id.clone(),
-                        session_id,
-                        turn_id,
-                        kind: "aborted".to_string(),
-                        text: None,
-                        error: None,
-                    },
-                );
-                return;
-            }
-            res = request_builder.send() => res
-        };
+            let response = tokio::select! {
+                _ = &mut cancel_rx => {
+                    aborted = true;
+                    break;
+                }
+                res = request_builder.send() => res
+            };
 
-        let response = match response {
-            Ok(resp) => resp,
-            Err(e) => {
+            let response = match response {
+                Ok(resp) => resp,
+                Err(e) => {
+                    emit_stream_event(
+                        &app,
+                        GeminiStreamEvent {
+                            stream_id: stream_id.clone(),
+                            session_id,
+                            turn_id,
+                            kind: "error".to_string(),
+                            text: None,
+                            error: Some(format!(
+                                "Could not reach Google Gemini API. Check your internet connection. ({e})"
+                            )),
+                            tool_call: None,
+                        },
+                    );
+                    return;
+                }
+            };
+
+            if !response.status().is_success() {
+                let status = response.status().as_u16();
+                let err_body = response.text().await.unwrap_or_default();
                 emit_stream_event(
                     &app,
                     GeminiStreamEvent {
@@ -250,125 +515,448 @@ pub async fn start_stream(
                         turn_id,
                         kind: "error".to_string(),
                         text: None,
-                        error: Some(format!(
-                            "Could not reach Google Gemini API. Check your internet connection. ({e})"
-                        )),
+                        error: Some(format_api_error(status, &err_body, using_oauth)),
+                        tool_call: None,
                     },
                 );
                 return;
             }
-        };
 
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
-            let err_body = response.text().await.unwrap_or_default();
-            emit_stream_event(
-                &app,
-                GeminiStreamEvent {
-                    stream_id: stream_id.clone(),
-                    session_id,
-                    turn_id,
-                    kind: "error".to_string(),
-                    text: None,
-                    error: Some(format_api_error(status, &err_body, using_oauth)),
-                },
-            );
-            return;
-        }
+            let mut bytes_stream = response.bytes_stream();
+            let mut buffer = String::new();
+            let mut raw_model_parts: Vec<Value> = Vec::new();
+            let mut pending_calls: Vec<PendingFunctionCall> = Vec::new();
 
-        let mut bytes_stream = response.bytes_stream();
-        let mut buffer = String::new();
-        let mut aborted = false;
+            loop {
+                let next_chunk = tokio::select! {
+                    _ = &mut cancel_rx => {
+                        aborted = true;
+                        break;
+                    }
+                    chunk = bytes_stream.next() => chunk
+                };
 
-        loop {
-            let next_chunk = tokio::select! {
-                _ = &mut cancel_rx => {
-                    aborted = true;
+                let Some(chunk_res) = next_chunk else {
                     break;
-                }
-                chunk = bytes_stream.next() => chunk
-            };
+                };
 
-            let Some(chunk_res) = next_chunk else {
-                break;
-            };
+                match chunk_res {
+                    Ok(bytes) => {
+                        let chunk_str = String::from_utf8_lossy(&bytes);
+                        buffer.push_str(&chunk_str);
 
-            match chunk_res {
-                Ok(bytes) => {
-                    let chunk_str = String::from_utf8_lossy(&bytes);
-                    buffer.push_str(&chunk_str);
+                        while let Some(newline_idx) = buffer.find('\n') {
+                            let line = buffer[..newline_idx].trim_end_matches('\r').to_string();
+                            buffer.drain(..=newline_idx);
 
-                    while let Some(newline_idx) = buffer.find('\n') {
-                        let line = buffer[..newline_idx].trim_end_matches('\r').to_string();
-                        buffer.drain(..=newline_idx);
+                            let Some(raw_json) = line.strip_prefix("data:") else {
+                                continue;
+                            };
+                            let raw_json = raw_json.trim();
+                            if raw_json.is_empty() || raw_json == "[DONE]" {
+                                continue;
+                            }
 
-                        let Some(raw_json) = line.strip_prefix("data:") else {
-                            continue;
-                        };
-                        let raw_json = raw_json.trim();
-                        if raw_json.is_empty() || raw_json == "[DONE]" {
-                            continue;
-                        }
+                            if let Ok(parsed) = serde_json::from_str::<Value>(raw_json) {
+                                if let Some(parts) = parsed
+                                    .pointer("/candidates/0/content/parts")
+                                    .and_then(|v| v.as_array())
+                                {
+                                    for part in parts {
+                                        raw_model_parts.push(part.clone());
 
-                        if let Ok(parsed) = serde_json::from_str::<Value>(raw_json) {
-                            if let Some(parts) = parsed
-                                .pointer("/candidates/0/content/parts")
-                                .and_then(|v| v.as_array())
-                            {
-                                for part in parts {
-                                    let Some(text) = part.get("text").and_then(|t| t.as_str()) else {
-                                        continue;
-                                    };
-                                    if text.is_empty() {
-                                        continue;
-                                    }
-                                    let is_thought = part
-                                        .get("thought")
-                                        .and_then(|v| v.as_bool())
-                                        .unwrap_or(false);
-                                    emit_stream_event(
-                                        &app,
-                                        GeminiStreamEvent {
-                                            stream_id: stream_id.clone(),
-                                            session_id: session_id.clone(),
-                                            turn_id: turn_id.clone(),
-                                            kind: if is_thought {
-                                                "thought".to_string()
-                                            } else {
-                                                "delta".to_string()
+                                        if let Some(fc) = part.get("functionCall") {
+                                            let gemini_name = fc
+                                                .get("name")
+                                                .and_then(|v| v.as_str())
+                                                .unwrap_or("")
+                                                .to_string();
+                                            let args =
+                                                fc.get("args").cloned().unwrap_or_else(|| json!({}));
+                                            let call_id = fc
+                                                .get("id")
+                                                .and_then(|v| v.as_str())
+                                                .map(|s| s.to_string());
+                                            tool_call_seq += 1;
+                                            let record_id =
+                                                format!("{stream_id}-tc-{tool_call_seq}");
+                                            pending_calls.push(PendingFunctionCall {
+                                                call_id,
+                                                record_id,
+                                                gemini_name,
+                                                args,
+                                            });
+                                            continue;
+                                        }
+
+                                        let Some(text) = part.get("text").and_then(|t| t.as_str()) else {
+                                            continue;
+                                        };
+                                        if text.is_empty() {
+                                            continue;
+                                        }
+                                        let is_thought = part
+                                            .get("thought")
+                                            .and_then(|v| v.as_bool())
+                                            .unwrap_or(false);
+                                        emit_stream_event(
+                                            &app,
+                                            GeminiStreamEvent {
+                                                stream_id: stream_id.clone(),
+                                                session_id: session_id.clone(),
+                                                turn_id: turn_id.clone(),
+                                                kind: if is_thought {
+                                                    "thought".to_string()
+                                                } else {
+                                                    "delta".to_string()
+                                                },
+                                                text: Some(text.to_string()),
+                                                error: None,
+                                                tool_call: None,
                                             },
-                                            text: Some(text.to_string()),
-                                            error: None,
-                                        },
-                                    );
+                                        );
+                                    }
                                 }
                             }
                         }
                     }
+                    Err(e) => {
+                        emit_stream_event(
+                            &app,
+                            GeminiStreamEvent {
+                                stream_id: stream_id.clone(),
+                                session_id,
+                                turn_id,
+                                kind: "error".to_string(),
+                                text: None,
+                                error: Some(format!("Stream interrupted: {e}")),
+                                tool_call: None,
+                            },
+                        );
+                        let mut guard = active_stream.lock().await;
+                        if guard
+                            .as_ref()
+                            .map(|h| h.stream_id == stream_id)
+                            .unwrap_or(false)
+                        {
+                            *guard = None;
+                        }
+                        return;
+                    }
                 }
-                Err(e) => {
+            }
+
+            if aborted || pending_calls.is_empty() {
+                break;
+            }
+
+            // Preserve the exact model content parts (including thoughtSignature & functionCall)
+            contents.push(json!({
+                "role": "model",
+                "parts": raw_model_parts
+            }));
+
+            let mut response_parts: Vec<Value> = Vec::new();
+
+            for call in pending_calls {
+                let target = dispatch_map.get(&call.gemini_name);
+                let Some(target) = target else {
+                    let err_msg = format!("Unknown MCP tool '{}'.", call.gemini_name);
                     emit_stream_event(
                         &app,
                         GeminiStreamEvent {
                             stream_id: stream_id.clone(),
                             session_id: session_id.clone(),
                             turn_id: turn_id.clone(),
-                            kind: "error".to_string(),
+                            kind: "tool_result".to_string(),
                             text: None,
-                            error: Some(format!("Stream interrupted: {e}")),
+                            error: Some(err_msg.clone()),
+                            tool_call: Some(ToolCallRecord {
+                                id: call.record_id.clone(),
+                                server_id: "unknown".to_string(),
+                                server_name: "Unknown".to_string(),
+                                tool_name: call.gemini_name.clone(),
+                                gemini_name: call.gemini_name.clone(),
+                                args: call.args.clone(),
+                                status: "error".to_string(),
+                                is_read_only: false,
+                                output: None,
+                                error: Some(err_msg.clone()),
+                            }),
                         },
                     );
-                    let mut guard = active_stream.lock().await;
-                    if guard
-                        .as_ref()
-                        .map(|h| h.stream_id == stream_id)
-                        .unwrap_or(false)
-                    {
-                        *guard = None;
+                    let mut resp_obj = json!({
+                        "functionResponse": {
+                            "name": call.gemini_name,
+                            "response": { "error": err_msg }
+                        }
+                    });
+                    if let Some(cid) = call.call_id {
+                        resp_obj["functionResponse"]["id"] = json!(cid);
                     }
-                    return;
+                    response_parts.push(resp_obj);
+                    continue;
+                };
+
+                // Re-check latest policy in case user clicked Always Allow during earlier call in same turn
+                let latest_auto = mcp_servers_state
+                    .lock()
+                    .ok()
+                    .and_then(|list| {
+                        list.iter()
+                            .find(|s| s.id == target.server.id)
+                            .and_then(|s| s.tool_policies.get(&target.tool_name).cloned())
+                    })
+                    .map(|p| p == "auto_allow")
+                    .unwrap_or(target.auto_allow);
+
+                let allow_execution = if latest_auto {
+                    emit_stream_event(
+                        &app,
+                        GeminiStreamEvent {
+                            stream_id: stream_id.clone(),
+                            session_id: session_id.clone(),
+                            turn_id: turn_id.clone(),
+                            kind: "tool_call".to_string(),
+                            text: None,
+                            error: None,
+                            tool_call: Some(ToolCallRecord {
+                                id: call.record_id.clone(),
+                                server_id: target.server.id.clone(),
+                                server_name: target.server.name.clone(),
+                                tool_name: target.tool_name.clone(),
+                                gemini_name: call.gemini_name.clone(),
+                                args: call.args.clone(),
+                                status: "running".to_string(),
+                                is_read_only: true,
+                                output: None,
+                                error: None,
+                            }),
+                        },
+                    );
+                    true
+                } else {
+                    let (tx, rx) = oneshot::channel();
+                    {
+                        let mut guard = pending_approvals.lock().await;
+                        guard.insert(call.record_id.clone(), tx);
+                    }
+
+                    emit_stream_event(
+                        &app,
+                        GeminiStreamEvent {
+                            stream_id: stream_id.clone(),
+                            session_id: session_id.clone(),
+                            turn_id: turn_id.clone(),
+                            kind: "tool_approval".to_string(),
+                            text: None,
+                            error: None,
+                            tool_call: Some(ToolCallRecord {
+                                id: call.record_id.clone(),
+                                server_id: target.server.id.clone(),
+                                server_name: target.server.name.clone(),
+                                tool_name: target.tool_name.clone(),
+                                gemini_name: call.gemini_name.clone(),
+                                args: call.args.clone(),
+                                status: "pending_approval".to_string(),
+                                is_read_only: false,
+                                output: None,
+                                error: None,
+                            }),
+                        },
+                    );
+
+                    let decision = tokio::select! {
+                        _ = &mut cancel_rx => {
+                            aborted = true;
+                            ToolApprovalDecision::Deny
+                        }
+                        res = rx => res.unwrap_or(ToolApprovalDecision::Deny)
+                    };
+
+                    {
+                        let mut guard = pending_approvals.lock().await;
+                        guard.remove(&call.record_id);
+                    }
+
+                    if aborted {
+                        break;
+                    }
+
+                    if decision == ToolApprovalDecision::AlwaysAllow {
+                        if let Ok(mut guard) = mcp_servers_state.lock() {
+                            if let Some(srv) = guard.iter_mut().find(|s| s.id == target.server.id) {
+                                srv.tool_policies
+                                    .insert(target.tool_name.clone(), "auto_allow".to_string());
+                            }
+                            let _ = storage::save_mcp_servers(&app, &guard);
+                        }
+                    }
+
+                    if decision == ToolApprovalDecision::Deny {
+                        false
+                    } else {
+                        emit_stream_event(
+                            &app,
+                            GeminiStreamEvent {
+                                stream_id: stream_id.clone(),
+                                session_id: session_id.clone(),
+                                turn_id: turn_id.clone(),
+                                kind: "tool_call".to_string(),
+                                text: None,
+                                error: None,
+                                tool_call: Some(ToolCallRecord {
+                                    id: call.record_id.clone(),
+                                    server_id: target.server.id.clone(),
+                                    server_name: target.server.name.clone(),
+                                    tool_name: target.tool_name.clone(),
+                                    gemini_name: call.gemini_name.clone(),
+                                    args: call.args.clone(),
+                                    status: "running".to_string(),
+                                    is_read_only: false,
+                                    output: None,
+                                    error: None,
+                                }),
+                            },
+                        );
+                        true
+                    }
+                };
+
+                if !allow_execution {
+                    let denied_msg = "User denied permission to run this edit tool.".to_string();
+                    emit_stream_event(
+                        &app,
+                        GeminiStreamEvent {
+                            stream_id: stream_id.clone(),
+                            session_id: session_id.clone(),
+                            turn_id: turn_id.clone(),
+                            kind: "tool_result".to_string(),
+                            text: None,
+                            error: Some(denied_msg.clone()),
+                            tool_call: Some(ToolCallRecord {
+                                id: call.record_id.clone(),
+                                server_id: target.server.id.clone(),
+                                server_name: target.server.name.clone(),
+                                tool_name: target.tool_name.clone(),
+                                gemini_name: call.gemini_name.clone(),
+                                args: call.args.clone(),
+                                status: "denied".to_string(),
+                                is_read_only: false,
+                                output: None,
+                                error: Some(denied_msg.clone()),
+                            }),
+                        },
+                    );
+                    let mut resp_obj = json!({
+                        "functionResponse": {
+                            "name": call.gemini_name,
+                            "response": { "error": denied_msg }
+                        }
+                    });
+                    if let Some(cid) = call.call_id {
+                        resp_obj["functionResponse"]["id"] = json!(cid);
+                    }
+                    response_parts.push(resp_obj);
+                    continue;
+                }
+
+                let call_fut = mcp::call_tool(
+                    &target.server,
+                    &roblox_relay,
+                    &target.tool_name,
+                    call.args.clone(),
+                );
+                let exec_res = tokio::select! {
+                    _ = &mut cancel_rx => {
+                        aborted = true;
+                        break;
+                    }
+                    res = call_fut => res
+                };
+
+                match exec_res {
+                    Ok(output) => {
+                        emit_stream_event(
+                            &app,
+                            GeminiStreamEvent {
+                                stream_id: stream_id.clone(),
+                                session_id: session_id.clone(),
+                                turn_id: turn_id.clone(),
+                                kind: "tool_result".to_string(),
+                                text: None,
+                                error: None,
+                                tool_call: Some(ToolCallRecord {
+                                    id: call.record_id.clone(),
+                                    server_id: target.server.id.clone(),
+                                    server_name: target.server.name.clone(),
+                                    tool_name: target.tool_name.clone(),
+                                    gemini_name: call.gemini_name.clone(),
+                                    args: call.args.clone(),
+                                    status: "completed".to_string(),
+                                    is_read_only: latest_auto,
+                                    output: Some(output.clone()),
+                                    error: None,
+                                }),
+                            },
+                        );
+                        let mut resp_obj = json!({
+                            "functionResponse": {
+                                "name": call.gemini_name,
+                                "response": { "result": output }
+                            }
+                        });
+                        if let Some(cid) = call.call_id {
+                            resp_obj["functionResponse"]["id"] = json!(cid);
+                        }
+                        response_parts.push(resp_obj);
+                    }
+                    Err(err_msg) => {
+                        emit_stream_event(
+                            &app,
+                            GeminiStreamEvent {
+                                stream_id: stream_id.clone(),
+                                session_id: session_id.clone(),
+                                turn_id: turn_id.clone(),
+                                kind: "tool_result".to_string(),
+                                text: None,
+                                error: Some(err_msg.clone()),
+                                tool_call: Some(ToolCallRecord {
+                                    id: call.record_id.clone(),
+                                    server_id: target.server.id.clone(),
+                                    server_name: target.server.name.clone(),
+                                    tool_name: target.tool_name.clone(),
+                                    gemini_name: call.gemini_name.clone(),
+                                    args: call.args.clone(),
+                                    status: "error".to_string(),
+                                    is_read_only: latest_auto,
+                                    output: None,
+                                    error: Some(err_msg.clone()),
+                                }),
+                            },
+                        );
+                        let mut resp_obj = json!({
+                            "functionResponse": {
+                                "name": call.gemini_name,
+                                "response": { "error": err_msg }
+                            }
+                        });
+                        if let Some(cid) = call.call_id {
+                            resp_obj["functionResponse"]["id"] = json!(cid);
+                        }
+                        response_parts.push(resp_obj);
+                    }
                 }
             }
+
+            if aborted {
+                break;
+            }
+
+            contents.push(json!({
+                "role": "user",
+                "parts": response_parts
+            }));
         }
 
         {
@@ -395,6 +983,7 @@ pub async fn start_stream(
                 },
                 text: None,
                 error: None,
+                tool_call: None,
             },
         );
     });

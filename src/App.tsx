@@ -3,6 +3,7 @@ import { PanelLeft, Plus, Settings } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
 import { EmbeddedPoolView } from './components/EmbeddedPoolView';
 import { HistorySidebar } from './components/HistorySidebar';
+import { PluginsMcpView } from './components/PluginsMcpView';
 import { SettingsModal } from './components/SettingsModal';
 import { UpdateNotice } from './components/UpdateNotice';
 import { Workbench } from './components/Workbench';
@@ -10,6 +11,7 @@ import {
   abortGeminiStream,
   clearApiKey,
   clearEmbeddedSessions,
+  fetchEngineSnapshot,
   getBootstrapState,
   isTauriDesktop,
   logoutGoogleOAuth,
@@ -18,25 +20,32 @@ import {
   onTrayNewPrompt,
   onTraySwitchMode,
   reloadEmbeddedView,
+  resolveToolApproval,
+  saveMcpServers,
   savePreferences,
   saveSessions,
   setApiKey,
   startGeminiStream,
   startGoogleOAuth,
+  testMcpServer,
 } from './lib/tauri';
 import { checkForAppUpdate, installAppUpdate, openReleasesPage } from './lib/updater';
 import { useUpdater } from './lib/useUpdater';
 import {
+  DEFAULT_MCP_PRESETS,
   DEFAULT_PREFERENCES,
   getModelSpec,
   type AppPreferences,
   type EmbeddedPool,
   type GeminiModelId,
+  type McpServerConfig,
   type MessageTurn,
   type OAuthProfile,
   type Session,
   type StudioMode,
   type ThinkingLevelOption,
+  type ToolApprovalDecision,
+  type ToolCallRecord,
 } from './types';
 
 function makeId(prefix: string): string {
@@ -93,10 +102,23 @@ function buildProjectBrief(session: Session): string {
   return sections.join('\n\n');
 }
 
+function upsertToolCall(
+  existing: ToolCallRecord[] | undefined,
+  incoming: ToolCallRecord,
+): ToolCallRecord[] {
+  const list = existing ?? [];
+  const idx = list.findIndex((t) => t.id === incoming.id);
+  if (idx === -1) {
+    return [...list, incoming];
+  }
+  return list.map((t, i) => (i === idx ? incoming : t));
+}
+
 const MODE_TABS: Array<{ id: StudioMode; label: string }> = [
   { id: 'aistudio', label: 'AI Studio' },
   { id: 'gemini', label: 'Gemini Pro' },
   { id: 'workbench', label: 'API Workbench' },
+  { id: 'plugins', label: 'Plugins & MCP' },
 ];
 
 export default function App() {
@@ -106,6 +128,8 @@ export default function App() {
   const [hasApiKey, setHasApiKey] = useState(false);
   const [oauthProfile, setOauthProfile] = useState<OAuthProfile | null>(null);
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
+  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>(DEFAULT_MCP_PRESETS);
+  const [useMcpTools, setUseMcpTools] = useState<boolean>(true);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session[]>(() => [createEmptySession()]);
   const [activeSessionId, setActiveSessionId] = useState<string>('');
@@ -150,7 +174,9 @@ export default function App() {
         ...DEFAULT_PREFERENCES,
         ...state.preferences,
         studioMode:
-          state.preferences.studioMode === 'gemini' || state.preferences.studioMode === 'workbench'
+          state.preferences.studioMode === 'gemini' ||
+          state.preferences.studioMode === 'workbench' ||
+          state.preferences.studioMode === 'plugins'
             ? state.preferences.studioMode
             : 'aistudio',
       };
@@ -162,6 +188,9 @@ export default function App() {
       setHasApiKey(state.hasApiKey);
       setOauthProfile(state.oauthProfile ?? null);
       setPreferences(loadedPrefs);
+      setMcpServers(
+        state.mcpServers && state.mcpServers.length > 0 ? state.mcpServers : DEFAULT_MCP_PRESETS,
+      );
       setShortcutError(state.shortcutError ?? null);
       setSessions(initialSessions);
       setActiveSessionId(initialSessions[0].id);
@@ -241,6 +270,17 @@ export default function App() {
               if (evt.kind === 'delta' && evt.text) {
                 return { ...turn, text: `${turn.text}${evt.text}` };
               }
+              if (
+                (evt.kind === 'tool_call' ||
+                  evt.kind === 'tool_approval' ||
+                  evt.kind === 'tool_result') &&
+                evt.toolCall
+              ) {
+                return {
+                  ...turn,
+                  toolCalls: upsertToolCall(turn.toolCalls, evt.toolCall),
+                };
+              }
               if (evt.kind === 'error') {
                 return {
                   ...turn,
@@ -272,7 +312,12 @@ export default function App() {
     });
 
     void onTraySwitchMode((mode) => {
-      if (mode === 'aistudio' || mode === 'gemini' || mode === 'workbench') {
+      if (
+        mode === 'aistudio' ||
+        mode === 'gemini' ||
+        mode === 'workbench' ||
+        mode === 'plugins'
+      ) {
         handleSetStudioMode(mode);
       }
     }).then((fn) => {
@@ -361,6 +406,7 @@ export default function App() {
         history: historyTurns
           .filter((t) => t.text.trim().length > 0 && !t.error)
           .map((t) => ({ role: t.role, text: t.text })),
+        useMcpTools,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to start Gemini request.';
@@ -432,7 +478,14 @@ export default function App() {
       updatedAt: Date.now(),
       messages: activeSession.messages.map((m) =>
         m.id === turnId
-          ? { ...m, text: '', thought: '', error: undefined, model: activeSession.model }
+          ? {
+              ...m,
+              text: '',
+              thought: '',
+              error: undefined,
+              toolCalls: undefined,
+              model: activeSession.model,
+            }
           : m,
       ),
     };
@@ -533,6 +586,52 @@ export default function App() {
   const handleClearEmbeddedCookies = useCallback(async () => {
     await clearEmbeddedSessions();
     showNotice('Cleared saved Google cookies across AI Studio and Gemini Pro.');
+  }, [showNotice]);
+
+  const handleSaveMcpServers = useCallback(async (nextServers: McpServerConfig[]) => {
+    setMcpServers(nextServers);
+    await saveMcpServers(nextServers);
+  }, []);
+
+  const handleResolveToolApproval = useCallback(
+    (approvalId: string, decision: ToolApprovalDecision) => {
+      if (decision === 'always_allow') {
+        // Optimistically sync local mcpServers policy map so UI reflects Always Allow right away
+        const targetCall = activeSession.messages
+          .flatMap((m) => m.toolCalls ?? [])
+          .find((tc) => tc.id === approvalId);
+        if (targetCall) {
+          setMcpServers((prev) =>
+            prev.map((srv) =>
+              srv.id === targetCall.serverId
+                ? {
+                    ...srv,
+                    toolPolicies: {
+                      ...srv.toolPolicies,
+                      [targetCall.toolName]: 'auto_allow',
+                    },
+                  }
+                : srv,
+            ),
+          );
+        }
+      }
+      void resolveToolApproval(approvalId, decision);
+    },
+    [activeSession.messages],
+  );
+
+  const handleCopyEngineSnapshot = useCallback(async () => {
+    try {
+      const snapshot = await fetchEngineSnapshot();
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(snapshot);
+      }
+      showNotice('Copied live game engine scene snapshot — paste (Ctrl+V) into your prompt.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not fetch engine snapshot.';
+      showNotice(msg);
+    }
   }, [showNotice]);
 
   const commitHeaderTitle = () => {
@@ -666,6 +765,11 @@ export default function App() {
             oauthProfile={oauthProfile}
             isDesktop={isDesktop}
             summonShortcut={preferences.summonShortcut}
+            mcpServers={mcpServers}
+            useMcpTools={useMcpTools}
+            onToggleUseMcpTools={() => setUseMcpTools((v) => !v)}
+            onOpenPlugins={() => handleSetStudioMode('plugins')}
+            onResolveToolApproval={handleResolveToolApproval}
             onOpenSettings={() => setSettingsOpen(true)}
             onSwitchToEmbedded={(pool) => handleSetStudioMode(pool)}
             onChangeModel={(model) =>
@@ -682,6 +786,14 @@ export default function App() {
             onRetryTurn={(turnId) => void handleRetryTurn(turnId)}
             composerRef={composerRef}
           />
+        ) : preferences.studioMode === 'plugins' ? (
+          <PluginsMcpView
+            servers={mcpServers}
+            isDesktop={isDesktop}
+            onSaveServers={handleSaveMcpServers}
+            onTestServer={testMcpServer}
+            onOpenWorkbench={() => handleSetStudioMode('workbench')}
+          />
         ) : (
           <EmbeddedPoolView
             pool={preferences.studioMode}
@@ -689,20 +801,28 @@ export default function App() {
             isDesktop={isDesktop}
             activeSession={activeSession}
             handoffNotice={handoffNotice}
+            enabledEngineCount={mcpServers.filter((s) => s.enabled).length}
             onDismissNotice={() => setHandoffNotice(null)}
             onSwitchPool={handleSwitchPool}
             onCopyProjectContext={() => {
               copyActiveBrief();
               showNotice('Copied active project brief & system instructions to clipboard.');
             }}
+            onCopyEngineSnapshot={handleCopyEngineSnapshot}
             onOpenWorkbench={() => handleSetStudioMode('workbench')}
             onReload={() => {
-              if (preferences.studioMode !== 'workbench') {
+              if (
+                preferences.studioMode === 'aistudio' ||
+                preferences.studioMode === 'gemini'
+              ) {
                 void reloadEmbeddedView(preferences.studioMode);
               }
             }}
             onNavigateHome={() => {
-              if (preferences.studioMode !== 'workbench') {
+              if (
+                preferences.studioMode === 'aistudio' ||
+                preferences.studioMode === 'gemini'
+              ) {
                 void navigateEmbeddedHome(preferences.studioMode);
               }
             }}

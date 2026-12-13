@@ -1,4 +1,6 @@
+mod bridges;
 mod gemini;
+mod mcp;
 mod models;
 mod oauth;
 mod storage;
@@ -16,15 +18,20 @@ use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::gemini::SharedStreamHandle;
+use crate::gemini::{PendingToolApprovals, SharedStreamHandle, ToolApprovalDecision};
+use crate::mcp::SharedRobloxRelay;
 use crate::models::{
-    AppBootstrapState, AppPreferences, GeminiStreamRequest, OAuthProfile, Session,
+    AppBootstrapState, AppPreferences, BridgeTemplate, GeminiStreamRequest, McpServerConfig,
+    McpTestResult, OAuthProfile, Session,
 };
 
 struct AppState {
     preferences: Mutex<AppPreferences>,
+    mcp_servers: Arc<Mutex<Vec<McpServerConfig>>>,
     shortcut_error: Mutex<Option<String>>,
     active_stream: SharedStreamHandle,
+    pending_approvals: PendingToolApprovals,
+    roblox_relay: SharedRobloxRelay,
 }
 
 fn toggle_main_window(app: &AppHandle) {
@@ -96,12 +103,32 @@ fn pool_spec(pool: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+fn maybe_spawn_roblox_relay(servers: &[McpServerConfig], relay: &SharedRobloxRelay) {
+    for srv in servers {
+        if srv.enabled && srv.preset_kind == "roblox" && srv.transport == "http" {
+            let port = Url::parse(srv.url.trim())
+                .ok()
+                .and_then(|u| u.port_or_known_default())
+                .unwrap_or(44755);
+            let relay_clone = Arc::clone(relay);
+            tauri::async_runtime::spawn(async move {
+                let _ = mcp::ensure_roblox_relay(&relay_clone, port).await;
+            });
+        }
+    }
+}
+
 #[tauri::command]
 fn get_bootstrap_state(app: AppHandle, state: State<'_, AppState>) -> AppBootstrapState {
     let preferences = state
         .preferences
         .lock()
         .map(|p| p.clone())
+        .unwrap_or_default();
+    let mcp_servers = state
+        .mcp_servers
+        .lock()
+        .map(|s| s.clone())
         .unwrap_or_default();
     let shortcut_error = state
         .shortcut_error
@@ -117,6 +144,7 @@ fn get_bootstrap_state(app: AppHandle, state: State<'_, AppState>) -> AppBootstr
         oauth_profile,
         preferences,
         sessions,
+        mcp_servers,
         shortcut_error,
     }
 }
@@ -157,6 +185,98 @@ fn save_preferences(
     }
 
     Ok(shortcut_err)
+}
+
+#[tauri::command]
+fn save_mcp_servers(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    servers: Vec<McpServerConfig>,
+) -> Result<(), String> {
+    storage::save_mcp_servers(&app, &servers)?;
+    maybe_spawn_roblox_relay(&servers, &state.roblox_relay);
+    if let Ok(mut guard) = state.mcp_servers.lock() {
+        *guard = servers;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn test_mcp_server(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server: McpServerConfig,
+) -> Result<McpTestResult, String> {
+    if server.preset_kind == "roblox" && server.transport == "http" {
+        let port = Url::parse(server.url.trim())
+            .ok()
+            .and_then(|u| u.port_or_known_default())
+            .unwrap_or(44755);
+        mcp::ensure_roblox_relay(&state.roblox_relay, port).await?;
+    }
+
+    let result = mcp::test_server_connection(&server, &state.roblox_relay).await;
+
+    if let Ok(mut list) = state.mcp_servers.lock() {
+        if let Some(target) = list.iter_mut().find(|s| s.id == server.id) {
+            if result.ok {
+                target.discovered_tools = result.tools.clone();
+                target.last_status = "connected".to_string();
+                target.last_error = None;
+                target.last_latency_ms = Some(result.latency_ms);
+            } else {
+                target.last_status = "error".to_string();
+                target.last_error = result.error.clone();
+                target.last_latency_ms = Some(result.latency_ms);
+            }
+            let _ = storage::save_mcp_servers(&app, &list);
+        }
+    }
+
+    Ok(result)
+}
+
+#[tauri::command]
+fn get_bridge_templates() -> Vec<BridgeTemplate> {
+    bridges::get_bridge_templates()
+}
+
+#[tauri::command]
+fn export_bridge_files(preset_kind: String, target_dir: String) -> Result<Vec<String>, String> {
+    bridges::export_bridge_files(&preset_kind, &target_dir)
+}
+
+#[tauri::command]
+async fn fetch_engine_snapshot(state: State<'_, AppState>) -> Result<String, String> {
+    let servers = state
+        .mcp_servers
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    mcp::fetch_engine_snapshot(&servers, &state.roblox_relay).await
+}
+
+#[tauri::command]
+async fn resolve_tool_approval(
+    state: State<'_, AppState>,
+    approval_id: String,
+    decision: String,
+) -> Result<(), String> {
+    let parsed = match decision.as_str() {
+        "allow_once" => ToolApprovalDecision::AllowOnce,
+        "always_allow" => ToolApprovalDecision::AlwaysAllow,
+        _ => ToolApprovalDecision::Deny,
+    };
+
+    let tx = {
+        let mut guard = state.pending_approvals.lock().await;
+        guard.remove(&approval_id)
+    };
+
+    if let Some(sender) = tx {
+        let _ = sender.send(parsed);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -316,6 +436,9 @@ async fn start_gemini_stream(
     gemini::start_stream(
         app,
         Arc::clone(&state.active_stream),
+        Arc::clone(&state.pending_approvals),
+        Arc::clone(&state.roblox_relay),
+        Arc::clone(&state.mcp_servers),
         request,
         auth_mode,
         gcp_project_id,
@@ -359,6 +482,7 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle();
             let mut prefs = storage::load_preferences(handle);
+            let mcp_servers = storage::load_mcp_servers(handle);
 
             if let Ok(enabled) = app.autolaunch().is_enabled() {
                 prefs.launch_at_login = enabled;
@@ -367,10 +491,16 @@ pub fn run() {
             let shortcut_err = register_summon_shortcut(handle, &prefs.summon_shortcut).err();
             apply_window_and_autostart(handle, &prefs);
 
+            let roblox_relay = mcp::new_roblox_relay();
+            maybe_spawn_roblox_relay(&mcp_servers, &roblox_relay);
+
             app.manage(AppState {
                 preferences: Mutex::new(prefs),
+                mcp_servers: Arc::new(Mutex::new(mcp_servers)),
                 shortcut_error: Mutex::new(shortcut_err),
                 active_stream: Arc::new(AsyncMutex::new(None)),
+                pending_approvals: gemini::new_pending_approvals(),
+                roblox_relay,
             });
 
             let toggle_item =
@@ -465,6 +595,12 @@ pub fn run() {
             get_bootstrap_state,
             save_sessions,
             save_preferences,
+            save_mcp_servers,
+            test_mcp_server,
+            get_bridge_templates,
+            export_bridge_files,
+            fetch_engine_snapshot,
+            resolve_tool_approval,
             set_api_key,
             clear_api_key,
             start_google_oauth,

@@ -14,7 +14,13 @@ export type ThinkingLevelOption =
 
 export type WorkbenchAuthMode = 'apiKey' | 'oauth';
 export type EmbeddedPool = 'aistudio' | 'gemini';
-export type StudioMode = EmbeddedPool | 'workbench';
+export type StudioMode = EmbeddedPool | 'workbench' | 'plugins';
+
+export type McpPresetKind = 'roblox' | 'godot' | 'unity' | 'unreal' | 'custom';
+export type McpTransport = 'http' | 'stdio';
+export type ToolPolicyMode = 'auto_allow' | 'ask' | 'deny';
+export type ToolCallStatus = 'running' | 'pending_approval' | 'completed' | 'denied' | 'error';
+export type ToolApprovalDecision = 'allow_once' | 'always_allow' | 'deny';
 
 export interface GeminiModelSpec {
   id: GeminiModelId;
@@ -54,6 +60,19 @@ export function getModelSpec(modelId: string): GeminiModelSpec {
   return GEMINI_MODELS.find((m) => m.id === modelId) ?? GEMINI_MODELS[0];
 }
 
+export interface ToolCallRecord {
+  id: string;
+  serverId: string;
+  serverName: string;
+  toolName: string;
+  geminiName: string;
+  args: Record<string, unknown>;
+  status: ToolCallStatus;
+  isReadOnly: boolean;
+  output?: string;
+  error?: string;
+}
+
 export interface MessageTurn {
   id: string;
   role: 'user' | 'model';
@@ -62,6 +81,7 @@ export interface MessageTurn {
   model?: string;
   createdAt: number;
   error?: string;
+  toolCalls?: ToolCallRecord[];
 }
 
 export interface Session {
@@ -107,11 +127,130 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   studioMode: 'aistudio',
 };
 
+export interface McpToolInfo {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  classifiedReadOnly: boolean;
+}
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  presetKind: McpPresetKind;
+  transport: McpTransport;
+  enabled: boolean;
+  url: string;
+  headers: Record<string, string>;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  cwd: string;
+  toolPolicies: Record<string, ToolPolicyMode>;
+  discoveredTools: McpToolInfo[];
+  lastStatus: 'disconnected' | 'connected' | 'error';
+  lastError?: string | null;
+  lastLatencyMs?: number | null;
+}
+
+export const DEFAULT_MCP_PRESETS: McpServerConfig[] = [
+  {
+    id: 'preset-roblox',
+    name: 'Roblox Studio',
+    presetKind: 'roblox',
+    transport: 'http',
+    enabled: false,
+    url: 'http://127.0.0.1:44755/mcp',
+    headers: {},
+    command: '',
+    args: [],
+    env: {},
+    cwd: '',
+    toolPolicies: {},
+    discoveredTools: [],
+    lastStatus: 'disconnected',
+  },
+  {
+    id: 'preset-godot',
+    name: 'Godot 4',
+    presetKind: 'godot',
+    transport: 'http',
+    enabled: false,
+    url: 'http://127.0.0.1:6505/mcp',
+    headers: {},
+    command: '',
+    args: [],
+    env: {},
+    cwd: '',
+    toolPolicies: {},
+    discoveredTools: [],
+    lastStatus: 'disconnected',
+  },
+  {
+    id: 'preset-unity',
+    name: 'Unity Editor',
+    presetKind: 'unity',
+    transport: 'http',
+    enabled: false,
+    url: 'http://127.0.0.1:6506/mcp',
+    headers: {},
+    command: '',
+    args: [],
+    env: {},
+    cwd: '',
+    toolPolicies: {},
+    discoveredTools: [],
+    lastStatus: 'disconnected',
+  },
+  {
+    id: 'preset-unreal',
+    name: 'Unreal Engine',
+    presetKind: 'unreal',
+    transport: 'http',
+    enabled: false,
+    url: 'http://127.0.0.1:6507/mcp',
+    headers: {},
+    command: '',
+    args: [],
+    env: {},
+    cwd: '',
+    toolPolicies: {},
+    discoveredTools: [],
+    lastStatus: 'disconnected',
+  },
+];
+
+export interface McpTestResult {
+  ok: boolean;
+  latencyMs: number;
+  serverInfo?: string | null;
+  tools: McpToolInfo[];
+  error?: string | null;
+  stderrTail?: string | null;
+}
+
+export interface BridgeFile {
+  relativePath: string;
+  content: string;
+}
+
+export interface BridgeTemplate {
+  presetKind: McpPresetKind;
+  engineName: string;
+  defaultPort: number;
+  installHint: string;
+  suggestedTargetDir: string;
+  files: BridgeFile[];
+}
+
 export interface AppBootstrapState {
   hasApiKey: boolean;
   oauthProfile?: OAuthProfile | null;
   preferences: AppPreferences;
   sessions: Session[];
+  mcpServers: McpServerConfig[];
   shortcutError?: string | null;
 }
 
@@ -119,7 +258,8 @@ export interface GeminiStreamEvent {
   streamId: string;
   sessionId: string;
   turnId: string;
-  kind: 'thought' | 'delta' | 'done' | 'error' | 'aborted';
+  kind: 'thought' | 'delta' | 'tool_call' | 'tool_approval' | 'tool_result' | 'done' | 'error' | 'aborted';
   text?: string;
   error?: string;
+  toolCall?: ToolCallRecord;
 }

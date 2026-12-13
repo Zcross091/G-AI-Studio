@@ -1,303 +1,298 @@
 <p align="center">
-  <img src="public/icon.svg" alt="G AI Studio logo" width="96" />
+  <img src="docs/assets/hero-banner.jpg" alt="G AI Studio — Native Windows Desktop Studio for Google Gemini & Game Engines" width="960" />
+</p>
+
+<p align="center">
+  <img src="public/icon.svg" alt="G AI Studio emblem" width="64" />
 </p>
 
 <h1 align="center">G AI Studio</h1>
 
 <p align="center">
-  Native Windows desktop studio for the Google Gemini API — streaming workbench, embedded
-  AI Studio and Gemini pools, Google OAuth, global summon hotkey, and signed in-app updates.
+  <strong>Native Windows desktop studio for Google Gemini</strong> — embedded AI Studio &amp; Gemini Pro
+  quota pools, direct SSE API workbench, Roblox / Godot 4 / Unity / Unreal Engine MCP bridges,
+  global summon hotkey, and signed in-app auto-updates.
 </p>
 
 <p align="center">
   <a href="https://github.com/Zcross091/G-AI-Studio/actions/workflows/build-desktop.yml"><img alt="Build Windows Desktop App" src="https://github.com/Zcross091/G-AI-Studio/actions/workflows/build-desktop.yml/badge.svg" /></a>
   <a href="https://github.com/Zcross091/G-AI-Studio/actions/workflows/release-desktop.yml"><img alt="Release Windows Desktop App" src="https://github.com/Zcross091/G-AI-Studio/actions/workflows/release-desktop.yml/badge.svg" /></a>
+  <a href="https://github.com/Zcross091/G-AI-Studio/releases"><img alt="Latest Release" src="https://img.shields.io/github/v/release/Zcross091/G-AI-Studio?color=4F8BFF&label=Release" /></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg" /></a>
   <img alt="Tauri v2" src="https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white" />
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-2021-DEA584?logo=rust&logoColor=white" />
   <img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" />
-  <img alt="Windows" src="https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white" />
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/workbench.png" alt="G AI Studio API Workbench — streamed Gemini response with reasoning trace, Markdown code block, local history sidebar, and per-session system instructions" width="960" />
+  <img alt="Platform Windows" src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white" />
 </p>
 
 <p align="center">
   <a href="#overview">Overview</a> ·
-  <a href="#features">Features</a> ·
+  <a href="#key-capabilities">Capabilities</a> ·
+  <a href="#plugins--mcp-game-engine-bridges">Plugins &amp; MCP</a> ·
+  <a href="#safety--tool-approval-gate">Approval Gate</a> ·
   <a href="#screenshots">Screenshots</a> ·
-  <a href="#getting-started">Getting Started</a> ·
-  <a href="#scripts">Scripts</a> ·
+  <a href="#quick-start">Quick Start</a> ·
   <a href="#architecture">Architecture</a> ·
-  <a href="#desktop-builds--releases">Builds &amp; Releases</a> ·
-  <a href="#auto-updates">Auto-Updates</a> ·
-  <a href="#security">Security</a> ·
-  <a href="#contributing">Contributing</a> ·
-  <a href="#license">License</a>
+  <a href="#releases--auto-updates">Auto-Updates</a> ·
+  <a href="#security">Security</a>
 </p>
 
 ---
 
 ## Overview
 
-G AI Studio is a native Windows desktop application built with **Tauri v2** and React. It
-connects directly from your PC to the Google Gemini API — there is no developer backend, no
-browser wrapper, and no account server. Your API key stays in Windows Credential Manager,
-your prompt history stays in `%APPDATA%`, and the app updates itself in place from signed
-GitHub Releases.
+**G AI Studio** is a local-first Windows desktop application built on **Tauri v2**, **Rust**, and **React 19**. It eliminates browser clutter, developer backend servers, and third-party proxies: API keys live inside **Windows Credential Manager**, prompt histories live locally in `%APPDATA%`, and signed installers update in place from GitHub Releases.
 
-Alongside the direct-API workbench, G AI Studio embeds hosted AI Studio and Gemini pools in
-native child webviews, supports Google OAuth (PKCE) for Workspace workflows, and stays
-resident in the system tray behind a global summon hotkey.
+Whether you work with your consumer **Google AI Pro** subscription inside the embedded **AI Studio** and **Gemini Pro** WebView2 views, stream directly over HTTPS in **API Workbench**, or connect live game projects through **Plugins & MCP**, everything runs inside a single native Windows window behind a global summon shortcut.
 
-## Features
+---
 
-- **Direct Gemini streaming** — a Rust HTTPS client streams tokens and reasoning traces from
-  `generativelanguage.googleapis.com` across `gemini-4-hydrogen`, `gemini-4-neon`,
-  `gemini-4-carbon`, and `gemini-3.5-flash-lite`, with high-thinking mode and per-session
-  system instructions. Responses render as Markdown with copyable code blocks.
-- **Credential-manager API key vault** — your Gemini API key is stored in Windows Credential
-  Manager via the OS keyring. It is never placed in browser storage and never sent anywhere
-  except Google's API.
-- **Local prompt history** — sessions, titles, and system instructions persist locally in
-  `%APPDATA%` with filtering, inline rename, and delete. No cloud database.
-- **Embedded pools** — AI Studio and Gemini web pools run in synchronized native child
-  webviews beside the workbench, with obscured-view handling and session handoff notices.
-- **Google OAuth (PKCE)** — bring your own Google OAuth client in Settings to sign in for
-  Workspace workflows; tokens are exchanged and handled by the Rust OAuth module.
-- **Global summon hotkey & tray residency** — summon or hide the studio anywhere with
-  `Ctrl+Shift+G` (rebindable), keep it always on top, launch at Windows login, or minimize
-  to the system tray.
-- **Signed in-app updates** — on startup the app checks GitHub Releases, runs an explicit
-  semver version match, and offers to install the new signed build in place (see
-  [Auto-Updates](#auto-updates)).
+## Key Capabilities
+
+| Area | Capability |
+| --- | --- |
+| **Dual In-App Quota Pools** | Sign in once inside embedded **Google AI Studio** (`aistudio.google.com`) and **Gemini Pro App** (`gemini.google.com`) Edge WebView2 sessions — never opens an external browser. Switch quota pools in one click while copying your active project brief or live engine snapshot. |
+| **Direct Gemini API Workbench** | Native Rust SSE client streaming tokens and reasoning traces across `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, and `gemini-3.5-flash-lite` with configurable thinking depth (`AUTO`, `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`) and per-session system instructions. |
+| **Plugins & MCP Tooling** | Built-in Model Context Protocol (MCP) client supporting **HTTP/SSE JSON-RPC** and local **Stdio** servers (`npx`, `uvx`, `python`, `.exe`) plus one-click companion bridge exporters for **Roblox Studio**, **Godot 4**, **Unity Editor**, and **Unreal Engine 5**. |
+| **Read / Write Approval Gate** | Automatically executes read-only scene inspection tools while pausing mutating/edit tools behind inline **Allow Once**, **Always Allow Tool**, and **Deny** controls. |
+| **Key Custody & Google OAuth** | Stores personal Gemini API keys natively in Windows Credential Manager (OS keyring) and supports optional **Google OAuth 2.0 (PKCE)** loopback flows for Workspace/Cloud Workbench sessions. |
+| **Desktop Ergonomics** | Instant global summon hotkey (`Ctrl+Shift+G`, rebindable), system tray residency, always-on-top pinning, optional Windows login autostart, and local `%APPDATA%` session history with search, rename, and delete. |
+| **Signed Auto-Updates** | Checks GitHub Releases at launch with dual semver validation and verifies minisign signatures before upgrading NSIS installs in place. |
+
+---
+
+## Plugins & MCP (Game Engine Bridges)
+
+<p align="center">
+  <img src="docs/assets/plugins-mcp-showcase.jpg" alt="G AI Studio Model Context Protocol hub connecting Roblox Studio, Godot 4, Unity Editor, and Unreal Engine 5" width="900" />
+</p>
+
+The **Plugins & MCP** workspace turns Gemini into an active scene and code assistant inside running game editors and local developer toolchains. Each preset includes companion editor scripts you can inspect, copy, or export directly into your project directory, alongside a live **Test Connection** probe reporting round-trip latency and discovered tools.
+
+### Built-In Presets & Custom Servers
+
+| Integration | Transport & Port | Companion Bridge Artifact | Engine Highlights |
+| --- | --- | --- | --- |
+| **Roblox Studio** | Built-in Rust HTTP Polling Relay (`127.0.0.1:44755`) | `GAIStudioMCP.server.lua` | Polls via `HttpService:RequestAsync` (zero external runtime needed) and records `ChangeHistoryService` undo waypoints on edits. |
+| **Godot 4** | HTTP JSON-RPC (`127.0.0.1:6505/mcp`) | `addons/g_ai_studio_mcp/plugin.cfg` & `plugin.gd` | Runs an embedded GDScript `TCPServer` EditorPlugin inside Godot 4 to inspect/edit scenes, nodes, and scripts. |
+| **Unity Editor** | HTTP JSON-RPC (`127.0.0.1:6506/mcp`) | `Assets/Editor/GAIStudioMcpBridge.cs` | `[InitializeOnLoad]` C# `HttpListener` dispatching scene and component calls safely onto the Unity main thread (`EditorApplication.update`). |
+| **Unreal Engine 5** | HTTP JSON-RPC (`127.0.0.1:6507/mcp`) | `Content/Python/init_unreal.py` | Background `ThreadingHTTPServer` executing Unreal Editor Python actions inside `ScopedEditorTransaction` undo blocks via `register_slate_post_tick_callback`. |
+| **Custom MCP Servers** | `Stdio` (`npx`, `uvx`, `.exe`) or `HTTP/SSE` | User-configured endpoint or CLI binary | Full JSON-RPC 2.0 `initialize` + `tools/list` + `tools/call` support with configurable arguments, working directory, env vars, and HTTP headers. |
+
+> **Using AI Studio or Gemini Pro web pools?** Click **Engine Context** in the embedded pool toolbar to pull a live scene/hierarchy snapshot from all enabled game engine bridges directly to your clipboard for pasting (`Ctrl+V`) into any prompt.
+
+---
+
+## Safety & Tool Approval Gate
+
+<p align="center">
+  <img src="docs/assets/security-approval-gate.jpg" alt="Dual-lane read auto-execution and interactive edit approval checkpoint inside G AI Studio" width="720" />
+</p>
+
+By default, **G AI Studio** enforces **"auto-run reads, ask approval before edits"**:
+
+1. **Read-Only Tools (`Auto-Run`)** — Tools annotated with `readOnlyHint: true` or read-oriented inspection names execute automatically and stream their structured output back into Gemini's multi-turn function-calling loop (preserving `thoughtSignature` and reasoning parts verbatim).
+2. **Edit & Mutating Tools (`Approval Required`)** — Any action that creates, modifies, or deletes scenes, actors, scripts, or project files pauses execution in Rust via a `oneshot` channel and surfaces an inline approval card in **API Workbench** showing exact target server, tool name, and formatted JSON arguments:
+   - **Allow Once** — executes this single invocation.
+   - **Always Allow Tool** — executes and persists `"auto_allow"` in `%APPDATA%\...\mcp_servers.json`.
+   - **Deny** — aborts execution and informs Gemini that the user declined the edit.
+3. **Per-Tool Policy Overrides** — Override any discovered tool individually inside **Plugins & MCP** (`Default`, `Always Auto-Run`, `Ask Approval Every Time`, or `Block Tool`).
+
+---
 
 ## Screenshots
-
-The API Workbench is the core of the app — streamed answers with a reasoning trace, Markdown
-rendering with copyable code blocks, per-session system instructions, and local history in
-the sidebar.
 
 <p align="center">
   <img src="docs/screenshots/workbench.png" alt="G AI Studio API Workbench showing a streamed Gemini response with reasoning trace, Markdown formatting, a copyable Rust code block, system instructions, and local history" width="920" />
 </p>
 
-<p align="center"><em>API Workbench — model and thinking controls, reasoning trace, Markdown with copyable code, and local history.</em></p>
-
-AI Studio and Gemini Pro run as embedded pools in the same window. When a quota pool is
-exhausted, one click copies your project brief and hands you off to the fresh pool.
+<p align="center"><em>API Workbench — model and thinking selector, collapsible reasoning trace, Markdown with copyable code blocks, per-session system instructions, and local history.</em></p>
 
 <p align="center">
   <img src="docs/screenshots/embedded-pools.png" alt="Embedded Google AI Studio and Gemini Pro pools with copy-brief handoff and quota-pool switching" width="920" />
 </p>
 
-<p align="center"><em>Embedded pools — AI Studio and Gemini Pro in one window. Browser preview shown; the desktop build mounts the live pages in WebView2.</em></p>
-
-Settings cover Google sessions, OAuth and the API key vault, the summon hotkey, window
-behavior, and signed in-app updates.
+<p align="center"><em>Embedded Quota Pools — Google AI Studio and Gemini Pro App side by side inside the desktop window with one-click project brief handoff.</em></p>
 
 <table>
   <tr>
     <td align="center" valign="top">
       <img src="docs/screenshots/settings.png" alt="Settings dialog with Google sessions, OAuth client fields, personal Gemini API key vault, and global summon hotkey" width="420" /><br />
-      <em>Credentials, OAuth &amp; summon hotkey</em>
+      <em>Credentials, Google OAuth &amp; summon hotkey</em>
     </td>
     <td align="center" valign="top">
-      <img src="docs/screenshots/settings-updates.png" alt="Settings dialog scrolled to window behavior and the Application Updates section with Check for Updates and Release Notes actions" width="420" /><br />
-      <em>Window behavior &amp; Application Updates</em>
+      <img src="docs/screenshots/settings-updates.png" alt="Settings dialog scrolled to window behavior and Application Updates" width="420" /><br />
+      <em>Window behavior &amp; signed Application Updates</em>
     </td>
   </tr>
 </table>
 
-> Screenshots show the browser preview with demo conversations — no account data, API keys, or
-> personal prompts are pictured. In the installed Windows build the embedded pools mount live
-> and in-app installs are enabled.
+> *Note: Screenshots capture the browser preview with demo prompts — no private API keys, Google accounts, or local projects are pictured. On Windows, embedded pools mount live Edge WebView2 sessions and MCP bridges connect directly to running engines.*
 
-## Getting Started
+---
 
-### Prerequisites
+## Quick Start
 
-- **Windows 10/11** with Microsoft Edge WebView2 (pre-installed on supported Windows versions)
-- [Node.js 22+](https://nodejs.org/)
-- [Rust stable](https://rustup.rs/) (`rustup default stable`)
-- A [Gemini API key](https://aistudio.google.com/apikey) — entered in the app's Settings and
-  stored in Windows Credential Manager
+### End Users (Windows Installer)
 
-### Installation
+Download the latest signed NSIS installer (`G-AI-Studio_<version>_x64-setup.exe`) from [**GitHub Releases**](https://github.com/Zcross091/G-AI-Studio/releases), run it once, and launch **G AI Studio**:
+
+- **No API billing required:** Sign in inside the **AI Studio** or **Gemini Pro** tab using your Google account.
+- **Direct API & MCP tools:** Paste a [Gemini API key](https://aistudio.google.com/apikey) in **Settings** (`Ctrl+,`) or configure your **Google OAuth** Desktop client, then enable engines in **Plugins & MCP**.
+
+### Building from Source
+
+#### Prerequisites
+
+- **Windows 10 / 11** (x64) with Microsoft Edge WebView2 Runtime (pre-installed on supported Windows releases)
+- [**Node.js 22+**](https://nodejs.org/)
+- [**Rust stable**](https://rustup.rs/) (`rustup default stable`)
+
+#### Setup & Development
 
 ```bash
-# Clone the repository
+# 1. Clone the repository
 git clone https://github.com/Zcross091/G-AI-Studio.git
 cd G-AI-Studio
 
-# Install JavaScript dependencies
+# 2. Install frontend dependencies
 npm install
+
+# 3. Launch the native Tauri desktop app with Vite hot reload
+npm run tauri:dev
 ```
 
-Then launch the app and paste your Gemini API key in **Settings**. Google OAuth credentials
-are likewise entered in Settings if you want Workspace sign-in.
-
-### Run the app
+#### Production Installer
 
 ```bash
-npm run tauri:dev    # Vite dev server + Tauri desktop app with hot reload
+# Builds frontend dist/ and bundles the signed NSIS installer under:
+# src-tauri/target/release/bundle/nsis/
+npm run tauri:build
 ```
 
-### Build the installer
+### Available Scripts
 
-```bash
-npm run tauri:build  # produces the NSIS installer under src-tauri/target/release/bundle/nsis/
-```
-
-## Scripts
-
-| Script | Purpose |
+| Command | Description |
 | --- | --- |
-| `npm run dev` | Vite frontend only on `http://localhost:3000` (browser preview) |
-| `npm run tauri:dev` | Full desktop app in development mode |
-| `npm run tauri:build` | Release build — signed NSIS installer (`.exe` + updater `.sig` when signing is configured) |
-| `npm run build` | Production frontend build into `dist/` (run automatically by Tauri before bundling) |
-| `npm run preview` | Serve the production frontend build locally |
-| `npm run lint` | TypeScript type-check (`tsc --noEmit`) |
-| `npm run clean` | Remove `dist/` and `src-tauri/target/` |
+| `npm run dev` | Run Vite frontend preview only on `http://localhost:3000` |
+| `npm run tauri:dev` | Launch full Tauri + React desktop studio in development mode |
+| `npm run tauri:build` | Build release frontend and Windows NSIS installer (`.exe` + `.sig`) |
+| `npm run build` | Build production frontend assets into `dist/` |
+| `npm run preview` | Serve the production `dist/` bundle locally |
+| `npm run lint` | Run strict TypeScript type-checking (`tsc --noEmit`) |
+| `npm run clean` | Clean `dist/` and `src-tauri/target/` build artifacts |
+
+---
 
 ## Architecture
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│  React frontend (WebView2)                                   │
-│  Workbench · Embedded pools · History · Settings             │
-└──────────────┬───────────────────────────────────────────────┘
-               │ Tauri IPC (invoke / events)
-┌──────────────▼───────────────────────────────────────────────┐
-│  Rust core (src-tauri)                                       │
-│  · Gemini HTTPS streaming (reqwest, SSE)                     │
-│  · Google OAuth (PKCE) · OS keyring credential storage       │
-│  · Local session/preference storage (%APPDATA%)              │
-│  · Embedded pool webviews · global shortcut · tray · autostart│
-│  · Updater plugin (signed checks against GitHub Releases)    │
-└──────────────┬───────────────────────────────────────────────┘
-               │ HTTPS, your own API key
-        ┌──────▼───────────────────┐
-        │ generativelanguage.      │
-        │ googleapis.com (Gemini)  │
-        └──────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────┐
+│  React 19 + Tailwind CSS 4 Frontend (WebView2)                         │
+│  API Workbench · Embedded Quota Pools · Plugins & MCP · Settings       │
+└──────────────────────────────┬─────────────────────────────────────────┘
+                               │ Typed Tauri v2 IPC (invoke / events)
+┌──────────────────────────────▼─────────────────────────────────────────┐
+│  Rust Core (src-tauri/src)                                             │
+│  · gemini.rs   SSE streaming, thoughtSignature & 10-step tool loop     │
+│  · mcp.rs      Stdio & HTTP/SSE JSON-RPC client + Roblox polling relay │
+│  · bridges.rs  Roblox, Godot 4, Unity, Unreal companion exporters      │
+│  · oauth.rs    Google OAuth 2.0 PKCE loopback server & token refresh   │
+│  · storage.rs  OS keyring API vault + atomic %APPDATA% persistence     │
+│  · lib.rs      Window/tray, global hotkey, autostart, WebView2 pools   │
+└───────┬─────────────────────────────────┬──────────────────────────────┘
+        │ Direct HTTPS (User Key / OAuth) │ Localhost HTTP / Stdio IPC
+┌───────▼─────────────────────────┐ ┌─────▼──────────────────────────────┐
+│ generativelanguage.googleapis.com│ │ Game Engines & Custom MCP Servers  │
+│ Gemini 4 Neon / Hydrogen / Carbon│ │ Roblox · Godot 4 · Unity · Unreal  │
+└─────────────────────────────────┘ └────────────────────────────────────┘
 ```
 
-- **Frontend** (`src/`) — React 19 + Tailwind CSS 4 UI. `src/lib/tauri.ts` is the typed IPC
-  bridge to Rust; `src/lib/updater.ts` + `src/lib/version.ts` implement the startup update
-  check and semver matcher.
-- **Rust core** (`src-tauri/src/`) — Gemini streaming client (`gemini.rs`), Google OAuth
-  (`oauth.rs`), local storage and keyring access (`storage.rs`), model types (`models.rs`),
-  and app wiring including tray, autostart, global shortcut, and embedded webview pools
-  (`lib.rs`).
-- **No backend** — there is intentionally no server in this architecture. All AI traffic goes
-  directly from the desktop app to Google using your key.
-
-## Project Structure
+### Project Structure
 
 ```
-├── src/                  # React frontend (workbench, pools, settings, updater)
-│   ├── components/       # BrandLogo, Workbench, EmbeddedPoolView, HistorySidebar, SettingsModal, …
-│   └── lib/              # Tauri IPC bridge, updater, version matcher
-├── src-tauri/            # Rust desktop core
-│   ├── capabilities/     # Tauri permissions (core, window, webview, autostart, updater)
-│   ├── icons/            # Bundle icons
-│   └── src/              # gemini.rs · oauth.rs · storage.rs · models.rs · lib.rs
-├── public/               # Static assets (app icon, embedded-pool imagery)
-├── docs/screenshots/     # README screenshots (browser preview, demo data)
-├── .github/workflows/    # Windows build + signed release pipelines
-└── index.html            # Bare Vite/Tauri entry shell
+├── src/
+│   ├── components/
+│   │   ├── BrandLogo.tsx          # Geometric SVG brand emblem
+│   │   ├── EmbeddedPoolView.tsx   # AI Studio & Gemini Pro WebView2 host + Engine Context
+│   │   ├── ErrorBoundary.tsx      # Resilient UI error boundary
+│   │   ├── HistorySidebar.tsx     # Local session filter, rename, delete & shortcut badge
+│   │   ├── MarkdownRenderer.tsx   # Zero-dep Markdown & copyable fenced code blocks
+│   │   ├── PluginsMcpView.tsx     # Engine presets, bridge exporter, probe & tool policies
+│   │   ├── SettingsModal.tsx      # Sessions, OAuth PKCE, API key vault, hotkey & updates
+│   │   ├── UpdateNotice.tsx       # Non-blocking in-app release updater toast
+│   │   └── Workbench.tsx          # Streaming prompt thread, tool cards & approval gate
+│   ├── lib/
+│   │   ├── tauri.ts               # Typed Tauri IPC wrappers & browser preview fallbacks
+│   │   ├── updater.ts             # Signed GitHub Releases updater lifecycle
+│   │   ├── useUpdater.ts          # React subscription hook for updater state
+│   │   └── version.ts             # Dependency-free semver parser & comparator
+│   ├── types.ts                   # Shared TypeScript interfaces & model specs
+│   ├── App.tsx                    # Top-bar studio shell & state orchestration
+│   └── main.tsx                   # React root mount
+├── src-tauri/
+│   ├── capabilities/default.json  # Scoped Tauri v2 ACL capabilities (local main window)
+│   ├── icons/                     # Multi-resolution Windows/macOS/PNG app icons
+│   └── src/
+│       ├── bridges.rs             # Embedded Luau, GDScript, C#, and Python bridge templates
+│       ├── gemini.rs              # Gemini SSE + function-calling approval loop
+│       ├── lib.rs                 # AppState, tray menu, WebView2 sync & IPC handlers
+│       ├── mcp.rs                 # JSON-RPC 2.0 Stdio/HTTP MCP client & Roblox relay
+│       ├── models.rs              # Serde IPC payloads & configuration structs
+│       ├── oauth.rs               # Loopback OAuth 2.0 PKCE client
+│       └── storage.rs             # Windows Credential Manager & %APPDATA% storage
+├── docs/
+│   ├── assets/                    # README hero banner, MCP diagram & safety gate visuals
+│   └── screenshots/               # Desktop UI screenshots
+├── public/                        # Static icon.svg and og:image hero-banner.jpg
+└── .github/workflows/             # CI build & signed GitHub Release workflows
 ```
-
-## Desktop Builds & Releases
-
-- **Every push to `main`** — [`build-desktop.yml`](.github/workflows/build-desktop.yml) builds
-  the Windows NSIS installer and uploads it as a workflow artifact.
-- **Tag `v*`** — [`release-desktop.yml`](.github/workflows/release-desktop.yml) builds the
-  signed installer via `tauri-apps/tauri-action`, generates the updater feed (`latest.json`),
-  and publishes a GitHub Release with the installer, its `.sig`, and `latest.json`.
-- **Versioning** — keep the version in sync across `package.json`, `src-tauri/tauri.conf.json`,
-  and `src-tauri/Cargo.toml`, then cut a release:
-
-  ```bash
-  git tag v0.1.4
-  git push origin v0.1.4
-  ```
-
-- **Signing** — updater artifacts are signed with a minisign key. The public key is committed
-  in `tauri.conf.json` (`plugins.updater.pubkey`); the private key lives in the
-  `TAURI_SIGNING_PRIVATE_KEY` repository secret. Losing that key means existing installs will
-  reject future updates, so keep a backup.
-
-Pre-built installers are published on [GitHub Releases](https://github.com/Zcross091/G-AI-Studio/releases).
-
-## Auto-Updates
-
-On startup (packaged builds only), the app:
-
-1. Fetches `latest.json` from the latest GitHub Release via the Tauri updater plugin.
-2. Runs the candidate version through the local semver matcher (`src/lib/version.ts`) against
-   the installed version — an explicit second gate on top of the plugin's own comparison.
-3. If a newer version exists, an in-app update card appears in the bottom-right corner with the
-   new version and an **Install & restart** button. It shows download progress, then hands off
-   to the NSIS installer, which verifies the minisign signature against the committed public
-   key, replaces the app in place, and relaunches it. No manual uninstall/reinstall is ever
-   required.
-
-**Settings → Application Updates** shows the installed version, has a **Check for Updates**
-button, and re-offers the install at any time. If an install cannot complete (for example an
-antivirus blocks the downloaded installer), the card keeps the error on screen with **Retry**
-and **Download manually** actions instead of failing silently.
-
-Automatic startup checks never interrupt the app: when there is nothing new, or when the device
-is offline, the check is a no-op.
-
-> **If an install aborts** with a "could not be closed / still running" style error, an
-> antivirus is holding `g-ai-studio.exe` open. Tauri's NSIS updater asks Windows Restart
-> Manager to shut down anything using that file and aborts when a holder cannot be stopped
-> (antivirus services usually cannot). Add the install folder — `%LOCALAPPDATA%\G AI Studio` —
-> to your antivirus exclusions, then retry from the update card.
-
-## Security
-
-- **Key custody** — the Gemini API key lives in Windows Credential Manager (OS keyring),
-  never in browser storage, plain files, or any server.
-- **Direct-only traffic** — requests go from the Rust core straight to Google. No telemetry,
-  no analytics, no intermediary backend.
-- **Content Security Policy** — the webview CSP (`tauri.conf.json`) restricts sources to
-  self, the IPC bridge, and Google Fonts.
-- **Signed updates** — every update package is verified against the committed minisign public
-  key before installation; tampered downloads are rejected.
-- **Reporting** — see [`SECURITY.md`](SECURITY.md) for the vulnerability disclosure process.
-
-## Testing
-
-- `npm run lint` — full TypeScript type-check.
-- `npm run tauri:build` — production build, the same command CI runs.
-- The version matcher in `src/lib/version.ts` is dependency-free; sanity-check changes with
-  Node's type stripping (`node -e "import('./src/lib/version.ts')..."`).
-
-## Contributing
-
-Contributions are welcome:
-
-1. Fork, install with `npm install`, and run `npm run lint` before pushing.
-2. Keep changes focused — one pull request, one thing — and follow the existing style:
-   typed IPC boundaries in `src/lib/tauri.ts`, Rust modules per concern in `src-tauri/src/`.
-3. Call out anything affecting user-facing behavior, credential handling, or security in the
-   PR description.
-4. For vulnerabilities, follow [`SECURITY.md`](SECURITY.md) instead of opening a public issue.
-   Be respectful and constructive in all project spaces.
-
-## License
-
-[MIT](LICENSE) © 2026 Zcross091 — free to use, copy, modify, and distribute. Third-party
-components remain under their own licenses. Google, Gemini, and Google AI Studio are
-trademarks of Google LLC; this project is not affiliated with or endorsed by Google.
 
 ---
 
-<p align="center">
-  <strong>G AI Studio</strong> — native Windows desktop studio for the Gemini API.
-</p>
+## Releases & Auto-Updates
+
+- **Continuous Integration (`build-desktop.yml`)** — Every push to `main` compiles the frontend, runs `tsc --noEmit`, and produces a Windows NSIS build artifact.
+- **Signed Releases (`release-desktop.yml`)** — Pushing a version tag (`v*`) builds the NSIS installer via `tauri-apps/tauri-action`, signs updater artifacts with `TAURI_SIGNING_PRIVATE_KEY`, generates `latest.json`, and publishes to [GitHub Releases](https://github.com/Zcross091/G-AI-Studio/releases).
+- **Version Sync** — Keep `"version"` aligned across `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` before tagging:
+
+  ```bash
+  git tag v0.1.5
+  git push origin v0.1.5
+  ```
+
+### How In-App Updates Work
+
+1. On packaged launch, **G AI Studio** checks `releases/latest/download/latest.json` via `tauri-plugin-updater`.
+2. `src/lib/version.ts` performs an independent semver check against the installed build.
+3. When an update is available, a bottom-right card prompts **Install & restart**, downloads with live progress, verifies the minisign signature against `plugins.updater.pubkey`, and runs the silent NSIS upgrade.
+4. **Settings → Application Updates** provides manual **Check for Updates** and **Release Notes** controls at any time.
+
+> **Troubleshooting Antivirus Locks:** If an update aborts because `g-ai-studio.exe` cannot be closed by Windows Restart Manager, add `%LOCALAPPDATA%\G AI Studio` to your antivirus exclusion list and click **Retry** on the update notice.
+
+---
+
+## Security
+
+- **Zero Backend Architecture** — No developer servers or proxies sit between your machine and Google APIs or your local game engines.
+- **Native Credential Storage** — Gemini API keys are stored inside Windows Credential Manager (`keyring` crate) and never written to browser `localStorage` or unencrypted config files.
+- **Strict Tauri v2 Capabilities & CSP** — Privileged IPC commands are scoped strictly to the local `main` window (`capabilities/default.json`) and enforced by a tight Content Security Policy (`tauri.conf.json`).
+- **Signed Update Integrity** — All auto-updates require a valid minisign signature matching the committed public key.
+- **Vulnerability Disclosure** — See [`SECURITY.md`](SECURITY.md) for private security reporting instructions.
+
+---
+
+## Contributing
+
+1. Fork the repository and create a focused feature branch.
+2. Install dependencies (`npm install`) and verify zero TypeScript regressions (`npm run lint` and `npm run build`).
+3. Keep frontend-to-Rust contracts cleanly typed across `src/types.ts`, `src/lib/tauri.ts`, and `src-tauri/src/models.rs`.
+4. Document any changes affecting tool approval behavior, MCP bridges, or credential storage in your PR description.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE) © 2026 Zcross091.
+
+*Google, Gemini, Google AI Studio, Roblox Studio, Godot, Unity, and Unreal Engine are trademarks of their respective owners; G AI Studio is an independent open-source desktop client and is not affiliated with or endorsed by those companies.*

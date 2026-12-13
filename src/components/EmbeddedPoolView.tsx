@@ -4,7 +4,9 @@ import {
   Check,
   ClipboardCopy,
   Home,
+  Loader2,
   LogOut,
+  Plug,
   RotateCw,
   ShieldCheck,
   Terminal,
@@ -19,9 +21,11 @@ interface EmbeddedPoolViewProps {
   isDesktop: boolean;
   activeSession: Session;
   handoffNotice: string | null;
+  enabledEngineCount: number;
   onDismissNotice: () => void;
   onSwitchPool: (nextPool: EmbeddedPool, copyContext: boolean) => void;
   onCopyProjectContext: () => void;
+  onCopyEngineSnapshot: () => Promise<void>;
   onOpenWorkbench: () => void;
   onReload: () => void;
   onNavigateHome: () => void;
@@ -65,9 +69,11 @@ export const EmbeddedPoolView: React.FC<EmbeddedPoolViewProps> = ({
   isDesktop,
   activeSession,
   handoffNotice,
+  enabledEngineCount,
   onDismissNotice,
   onSwitchPool,
   onCopyProjectContext,
+  onCopyEngineSnapshot,
   onOpenWorkbench,
   onReload,
   onNavigateHome,
@@ -77,6 +83,8 @@ export const EmbeddedPoolView: React.FC<EmbeddedPoolViewProps> = ({
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [fetchingSnapshot, setFetchingSnapshot] = useState(false);
+  const [copiedSnapshot, setCopiedSnapshot] = useState(false);
 
   const meta = POOL_META[pool];
 
@@ -128,6 +136,17 @@ export const EmbeddedPoolView: React.FC<EmbeddedPoolViewProps> = ({
     window.setTimeout(() => setCopiedBrief(false), 1800);
   };
 
+  const handleCopySnapshotClick = async () => {
+    setFetchingSnapshot(true);
+    try {
+      await onCopyEngineSnapshot();
+      setCopiedSnapshot(true);
+      window.setTimeout(() => setCopiedSnapshot(false), 2000);
+    } finally {
+      setFetchingSnapshot(false);
+    }
+  };
+
   const handleConfirmClearCookies = async () => {
     setClearing(true);
     try {
@@ -164,6 +183,27 @@ export const EmbeddedPoolView: React.FC<EmbeddedPoolViewProps> = ({
             )}
             <span className="hidden xl:inline">{copiedBrief ? 'Brief Copied' : 'Copy Brief'}</span>
           </button>
+
+          {enabledEngineCount > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleCopySnapshotClick()}
+              disabled={fetchingSnapshot}
+              title="Fetch live scene & tool snapshot from connected game engines and copy to clipboard"
+              className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#232834] bg-[#0B0D11] hover:border-[#16A34A] disabled:opacity-50 text-[11.5px] font-medium text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
+            >
+              {fetchingSnapshot ? (
+                <Loader2 className="w-3.5 h-3.5 text-[#4F8BFF] animate-spin" />
+              ) : copiedSnapshot ? (
+                <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+              ) : (
+                <Plug className="w-3.5 h-3.5 text-[#16A34A]" />
+              )}
+              <span className="hidden xl:inline">
+                {copiedSnapshot ? 'Engine Copied' : 'Engine Context'}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"

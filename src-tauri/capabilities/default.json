@@ -2,10 +2,13 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for the main native Windows studio window",
+  "local": true,
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "core:event:default",
     "core:window:default",
+    "core:webview:default",
     "core:webview:allow-create-webview",
     "core:webview:allow-clear-all-browsing-data",
     "autostart:allow-enable",

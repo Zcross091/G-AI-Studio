@@ -1,0 +1,886 @@
+use std::collections::{HashMap, VecDeque};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use reqwest::Client;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::{oneshot, Mutex};
+use url::Url;
+
+use crate::models::{McpServerConfig, McpTestResult, McpToolInfo};
+
+#[derive(Clone)]
+struct RelayJob {
+    job_id: String,
+    method: String,
+    tool_name: Option<String>,
+    arguments: Option<Value>,
+}
+
+struct RobloxRelayState {
+    bound_port: Option<u16>,
+    last_studio_poll_ms: u64,
+    pending_jobs: VecDeque<RelayJob>,
+    waiters: HashMap<String, oneshot::Sender<Value>>,
+    job_counter: u64,
+}
+
+impl RobloxRelayState {
+    fn new() -> Self {
+        Self {
+            bound_port: None,
+            last_studio_poll_ms: 0,
+            pending_jobs: VecDeque::new(),
+            waiters: HashMap::new(),
+            job_counter: 0,
+        }
+    }
+}
+
+pub type SharedRobloxRelay = Arc<Mutex<RobloxRelayState>>;
+
+pub fn new_roblox_relay() -> SharedRobloxRelay {
+    Arc::new(Mutex::new(RobloxRelayState::new()))
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn classify_tool_read_only(
+    name: &str,
+    read_only_hint: Option<bool>,
+    destructive_hint: Option<bool>,
+) -> bool {
+    if destructive_hint == Some(true) {
+        return false;
+    }
+    if let Some(ro) = read_only_hint {
+        return ro;
+    }
+    let lower = name.trim().to_lowercase();
+    const READ_PREFIXES: &[&str] = &[
+        "get_",
+        "list_",
+        "read_",
+        "find_",
+        "inspect_",
+        "query_",
+        "search_",
+        "describe_",
+        "check_",
+        "ping",
+        "status",
+    ];
+    READ_PREFIXES.iter().any(|p| lower.starts_with(p))
+}
+
+pub fn effective_tool_auto_allow(config: &McpServerConfig, tool: &McpToolInfo) -> bool {
+    if let Some(policy) = config.tool_policies.get(&tool.name) {
+        return match policy.as_str() {
+            "auto_allow" => true,
+            "ask" | "deny" => false,
+            _ => tool.classified_read_only,
+        };
+    }
+    tool.classified_read_only
+}
+
+fn parse_tool_info(raw: &Value) -> Option<McpToolInfo> {
+    let name = raw.get("name")?.as_str()?.trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let description = raw
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let input_schema = raw
+        .get("inputSchema")
+        .cloned()
+        .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+    let read_only_hint = raw
+        .pointer("/annotations/readOnlyHint")
+        .and_then(|v| v.as_bool());
+    let destructive_hint = raw
+        .pointer("/annotations/destructiveHint")
+        .and_then(|v| v.as_bool());
+    let classified_read_only = classify_tool_read_only(&name, read_only_hint, destructive_hint);
+
+    Some(McpToolInfo {
+        name,
+        description,
+        input_schema,
+        read_only_hint,
+        destructive_hint,
+        classified_read_only,
+    })
+}
+
+fn parse_port_from_url(raw_url: &str, fallback: u16) -> u16 {
+    Url::parse(raw_url.trim())
+        .ok()
+        .and_then(|u| u.port_or_known_default())
+        .unwrap_or(fallback)
+}
+
+fn is_localhost_url(raw_url: &str) -> bool {
+    Url::parse(raw_url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h == "127.0.0.1" || h == "localhost"))
+        .unwrap_or(false)
+}
+
+pub async fn ensure_roblox_relay(relay: &SharedRobloxRelay, port: u16) -> Result<(), String> {
+    {
+        let guard = relay.lock().await;
+        if guard.bound_port == Some(port) {
+            return Ok(());
+        }
+    }
+
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|e| format!("Could not start Roblox Studio bridge listener on 127.0.0.1:{port}: {e}"))?;
+
+    {
+        let mut guard = relay.lock().await;
+        guard.bound_port = Some(port);
+    }
+
+    let relay_clone = Arc::clone(relay);
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let Ok((mut socket, _addr)) = listener.accept().await else {
+                break;
+            };
+            let relay_req = Arc::clone(&relay_clone);
+            tauri::async_runtime::spawn(async move {
+                let mut buf = vec![0u8; 65536];
+                let Ok(n) = socket.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+                let (head, initial_body) = match raw.split_once("\r\n\r\n") {
+                    Some((h, b)) => (h.to_string(), b.to_string()),
+                    None => (raw.clone(), String::new()),
+                };
+
+                let mut lines = head.lines();
+                let request_line = lines.next().unwrap_or("");
+                let mut parts = request_line.split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let path = parts.next().unwrap_or("/");
+
+                let content_length: usize = lines
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        if k.trim().eq_ignore_ascii_case("Content-Length") {
+                            v.trim().parse::<usize>().ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(0);
+
+                let mut body_bytes = initial_body.into_bytes();
+                while body_bytes.len() < content_length {
+                    let mut extra = vec![0u8; (content_length - body_bytes.len()).min(32768)];
+                    let Ok(m) = socket.read(&mut extra).await else {
+                        break;
+                    };
+                    if m == 0 {
+                        break;
+                    }
+                    body_bytes.extend_from_slice(&extra[..m]);
+                }
+                let body_str = String::from_utf8_lossy(&body_bytes).to_string();
+
+                let (status_line, resp_body) = if method == "GET" && path.starts_with("/plugin/poll") {
+                    let mut guard = relay_req.lock().await;
+                    guard.last_studio_poll_ms = now_ms();
+                    if let Some(job) = guard.pending_jobs.pop_front() {
+                        let payload = json!({
+                            "jobId": job.job_id,
+                            "method": job.method,
+                            "toolName": job.tool_name,
+                            "arguments": job.arguments,
+                        });
+                        ("200 OK", payload.to_string())
+                    } else {
+                        ("204 No Content", String::new())
+                    }
+                } else if method == "POST" && path.starts_with("/plugin/reply") {
+                    if let Ok(val) = serde_json::from_str::<Value>(&body_str) {
+                        if let Some(job_id) = val.get("jobId").and_then(|v| v.as_str()) {
+                            let result = val.get("result").cloned().unwrap_or(Value::Null);
+                            let mut guard = relay_req.lock().await;
+                            guard.last_studio_poll_ms = now_ms();
+                            if let Some(tx) = guard.waiters.remove(job_id) {
+                                let _ = tx.send(result);
+                            }
+                        }
+                    }
+                    ("200 OK", "{\"ok\":true}".to_string())
+                } else {
+                    ("404 Not Found", "{\"error\":\"Unknown relay endpoint\"}".to_string())
+                };
+
+                let http = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = socket.write_all(http.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+
+    Ok(())
+}
+
+async fn enqueue_roblox_job(
+    relay: &SharedRobloxRelay,
+    port: u16,
+    method: &str,
+    tool_name: Option<&str>,
+    arguments: Option<Value>,
+) -> Result<Value, String> {
+    ensure_roblox_relay(relay, port).await?;
+
+    let rx = {
+        let mut guard = relay.lock().await;
+        let age_ms = now_ms().saturating_sub(guard.last_studio_poll_ms);
+        if guard.last_studio_poll_ms == 0 || age_ms > 5000 {
+            return Err(format!(
+                "Roblox Studio plugin is not polling on port {port} yet. Export GAIStudioMCP.server.lua to %LOCALAPPDATA%\\Roblox\\Plugins, enable HTTP Requests in Studio, and keep a place open."
+            ));
+        }
+        guard.job_counter += 1;
+        let job_id = format!("rbx-job-{}", guard.job_counter);
+        let (tx, rx) = oneshot::channel();
+        guard.waiters.insert(job_id.clone(), tx);
+        guard.pending_jobs.push_back(RelayJob {
+            job_id,
+            method: method.to_string(),
+            tool_name: tool_name.map(|s| s.to_string()),
+            arguments,
+        });
+        rx
+    };
+
+    tokio::time::timeout(Duration::from_secs(12), rx)
+        .await
+        .map_err(|_| "Roblox Studio plugin timed out waiting to execute command.".to_string())?
+        .map_err(|_| "Roblox Studio plugin response channel dropped.".to_string())
+}
+
+fn parse_http_rpc_response(text: &str, target_id: u64) -> Result<Value, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(Value::Null);
+    }
+    if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+        return Ok(val);
+    }
+    for line in trimmed.lines() {
+        if let Some(data) = line.strip_prefix("data:") {
+            let candidate = data.trim();
+            if candidate.is_empty() || candidate == "[DONE]" {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<Value>(candidate) {
+                if val.get("id").and_then(|v| v.as_u64()) == Some(target_id) || val.get("result").is_some() || val.get("error").is_some() {
+                    return Ok(val);
+                }
+            }
+        }
+    }
+    Err("MCP server returned an unreadable HTTP response.".to_string())
+}
+
+async fn http_rpc_call(
+    client: &Client,
+    config: &McpServerConfig,
+    session_id: &mut Option<String>,
+    req_id: Option<u64>,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
+    let url = config.url.trim();
+    if url.is_empty() {
+        return Err("HTTP endpoint URL is required.".to_string());
+    }
+
+    let mut body = json!({
+        "jsonrpc": "2.0",
+        "method": method,
+        "params": params,
+    });
+    if let Some(id) = req_id {
+        body["id"] = json!(id);
+    }
+
+    let mut builder = client
+        .post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream");
+
+    if let Some(sid) = session_id.as_ref() {
+        builder = builder.header("Mcp-Session-Id", sid);
+    }
+    for (k, v) in &config.headers {
+        if !k.trim().is_empty() {
+            builder = builder.header(k.trim(), v);
+        }
+    }
+
+    let resp = builder
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach MCP endpoint '{url}': {e}"))?;
+
+    if let Some(new_sid) = resp
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+    {
+        *session_id = Some(new_sid.to_string());
+    }
+
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("MCP HTTP {status}: {text}"));
+    }
+    if req_id.is_none() {
+        return Ok(Value::Null);
+    }
+
+    let parsed = parse_http_rpc_response(&text, req_id.unwrap_or(1))?;
+    if let Some(err) = parsed.get("error") {
+        let msg = err
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("MCP RPC error");
+        return Err(msg.to_string());
+    }
+    Ok(parsed.get("result").cloned().unwrap_or(Value::Null))
+}
+
+#[cfg(windows)]
+fn normalize_stdio_command(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed.to_lowercase().as_str() {
+        "npx" => "npx.cmd".to_string(),
+        "npm" => "npm.cmd".to_string(),
+        "pnpm" => "pnpm.cmd".to_string(),
+        "yarn" => "yarn.cmd".to_string(),
+        _ => trimmed.to_string(),
+    }
+}
+
+#[cfg(not(windows))]
+fn normalize_stdio_command(raw: &str) -> String {
+    raw.trim().to_string()
+}
+
+async fn run_stdio_sequence(
+    config: &McpServerConfig,
+    tool_call: Option<(&str, Value)>,
+) -> Result<(Option<String>, Vec<McpToolInfo>, Option<Value>, Option<String>), String> {
+    let raw_cmd = config.command.trim();
+    if raw_cmd.is_empty() {
+        return Err("Stdio MCP command is required.".to_string());
+    }
+
+    let mut cmd = Command::new(normalize_stdio_command(raw_cmd));
+    cmd.args(&config.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    if !config.cwd.trim().is_empty() {
+        cmd.current_dir(config.cwd.trim());
+    }
+    for (k, v) in &config.env {
+        if !k.trim().is_empty() {
+            cmd.env(k.trim(), v);
+        }
+    }
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to start '{raw_cmd}': {e}"))?;
+
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "Failed to attach stdin to MCP process.".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to attach stdout to MCP process.".to_string())?;
+    let stderr = child.stderr.take();
+
+    let stderr_ring: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::with_capacity(25)));
+    if let Some(err_stream) = stderr {
+        let ring_clone = Arc::clone(&stderr_ring);
+        tauri::async_runtime::spawn(async move {
+            let mut reader = BufReader::new(err_stream).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let mut guard = ring_clone.lock().await;
+                if guard.len() >= 25 {
+                    guard.pop_front();
+                }
+                guard.push_back(line);
+            }
+        });
+    }
+
+    let mut stdout_lines = BufReader::new(stdout).lines();
+
+    async fn read_rpc_response(
+        lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+        expected_id: u64,
+    ) -> Result<Value, String> {
+        let fut = async {
+            while let Some(line) = lines
+                .next_line()
+                .await
+                .map_err(|e| format!("Failed reading MCP stdout: {e}"))?
+            {
+                let trimmed = line.trim();
+                if trimmed.is_empty() || !trimmed.starts_with('{') {
+                    continue;
+                }
+                if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                    if val.get("id").and_then(|v| v.as_u64()) == Some(expected_id) {
+                        if let Some(err) = val.get("error") {
+                            let msg = err
+                                .get("message")
+                                .and_then(|m| m.as_str())
+                                .unwrap_or("MCP stdio error");
+                            return Err(msg.to_string());
+                        }
+                        return Ok(val.get("result").cloned().unwrap_or(Value::Null));
+                    }
+                }
+            }
+            Err("MCP server exited before responding.".to_string())
+        };
+        tokio::time::timeout(Duration::from_secs(12), fut)
+            .await
+            .map_err(|_| "Timed out waiting for stdio MCP server response.".to_string())?
+    }
+
+    let init_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": { "name": "g-ai-studio", "version": "0.1.5" }
+        }
+    });
+    stdin
+        .write_all(format!("{init_req}\n").as_bytes())
+        .await
+        .map_err(|e| format!("Failed writing initialize to MCP stdin: {e}"))?;
+    let _ = stdin.flush().await;
+
+    let init_res = match read_rpc_response(&mut stdout_lines, 1).await {
+        Ok(v) => v,
+        Err(e) => {
+            let tail = stderr_ring.lock().await.iter().cloned().collect::<Vec<_>>().join("\n");
+            let _ = child.kill().await;
+            return Err(if tail.is_empty() { e } else { format!("{e}\n{tail}") });
+        }
+    };
+
+    let server_info = init_res
+        .pointer("/serverInfo/name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let initialized_notif = json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized",
+        "params": {}
+    });
+    let _ = stdin
+        .write_all(format!("{initialized_notif}\n").as_bytes())
+        .await;
+
+    let mut tools = Vec::new();
+    let mut call_result = None;
+
+    if let Some((t_name, t_args)) = tool_call {
+        let call_req = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": t_name,
+                "arguments": t_args,
+            }
+        });
+        stdin
+            .write_all(format!("{call_req}\n").as_bytes())
+            .await
+            .map_err(|e| format!("Failed sending tools/call to MCP server: {e}"))?;
+        let _ = stdin.flush().await;
+        call_result = Some(read_rpc_response(&mut stdout_lines, 2).await?);
+    } else {
+        let list_req = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {}
+        });
+        stdin
+            .write_all(format!("{list_req}\n").as_bytes())
+            .await
+            .map_err(|e| format!("Failed sending tools/list to MCP server: {e}"))?;
+        let _ = stdin.flush().await;
+        let list_res = read_rpc_response(&mut stdout_lines, 2).await?;
+        if let Some(arr) = list_res.get("tools").and_then(|v| v.as_array()) {
+            tools = arr.iter().filter_map(parse_tool_info).collect();
+        }
+    }
+
+    let _ = child.kill().await;
+    let tail_vec: Vec<String> = stderr_ring.lock().await.iter().cloned().collect();
+    let stderr_tail = if tail_vec.is_empty() {
+        None
+    } else {
+        Some(tail_vec.join("\n"))
+    };
+
+    Ok((server_info, tools, call_result, stderr_tail))
+}
+
+pub async fn test_server_connection(
+    config: &McpServerConfig,
+    roblox_relay: &SharedRobloxRelay,
+) -> McpTestResult {
+    let start = Instant::now();
+
+    if config.transport == "stdio" {
+        return match run_stdio_sequence(config, None).await {
+            Ok((server_info, tools, _, stderr_tail)) => McpTestResult {
+                ok: true,
+                latency_ms: start.elapsed().as_millis() as u64,
+                server_info,
+                tools,
+                error: None,
+                stderr_tail,
+            },
+            Err(err) => McpTestResult {
+                ok: false,
+                latency_ms: start.elapsed().as_millis() as u64,
+                server_info: None,
+                tools: Vec::new(),
+                error: Some(err),
+                stderr_tail: None,
+            },
+        };
+    }
+
+    if config.preset_kind == "roblox" && is_localhost_url(&config.url) {
+        let port = parse_port_from_url(&config.url, 44755);
+        return match enqueue_roblox_job(roblox_relay, port, "tools/list", None, None).await {
+            Ok(res) => {
+                let tools = res
+                    .get("tools")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(parse_tool_info).collect())
+                    .unwrap_or_default();
+                McpTestResult {
+                    ok: true,
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    server_info: Some("Roblox Studio Plugin Bridge".to_string()),
+                    tools,
+                    error: None,
+                    stderr_tail: None,
+                }
+            }
+            Err(err) => McpTestResult {
+                ok: false,
+                latency_ms: start.elapsed().as_millis() as u64,
+                server_info: None,
+                tools: Vec::new(),
+                error: Some(err),
+                stderr_tail: None,
+            },
+        };
+    }
+
+    let client = match Client::builder().timeout(Duration::from_secs(12)).build() {
+        Ok(c) => c,
+        Err(e) => {
+            return McpTestResult {
+                ok: false,
+                latency_ms: 0,
+                server_info: None,
+                tools: Vec::new(),
+                error: Some(format!("HTTP client error: {e}")),
+                stderr_tail: None,
+            };
+        }
+    };
+
+    let mut session_id: Option<String> = None;
+    let init_res = match http_rpc_call(
+        &client,
+        config,
+        &mut session_id,
+        Some(1),
+        "initialize",
+        json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": { "name": "g-ai-studio", "version": "0.1.5" }
+        }),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(err) => {
+            return McpTestResult {
+                ok: false,
+                latency_ms: start.elapsed().as_millis() as u64,
+                server_info: None,
+                tools: Vec::new(),
+                error: Some(err),
+                stderr_tail: None,
+            };
+        }
+    };
+
+    let _ = http_rpc_call(
+        &client,
+        config,
+        &mut session_id,
+        None,
+        "notifications/initialized",
+        json!({}),
+    )
+    .await;
+
+    let list_res = match http_rpc_call(&client, config, &mut session_id, Some(2), "tools/list", json!({})).await {
+        Ok(v) => v,
+        Err(err) => {
+            return McpTestResult {
+                ok: false,
+                latency_ms: start.elapsed().as_millis() as u64,
+                server_info: None,
+                tools: Vec::new(),
+                error: Some(err),
+                stderr_tail: None,
+            };
+        }
+    };
+
+    let server_info = init_res
+        .pointer("/serverInfo/name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let tools = list_res
+        .get("tools")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(parse_tool_info).collect())
+        .unwrap_or_default();
+
+    McpTestResult {
+        ok: true,
+        latency_ms: start.elapsed().as_millis() as u64,
+        server_info,
+        tools,
+        error: None,
+        stderr_tail: None,
+    }
+}
+
+fn format_tool_output(result: &Value) -> Result<String, String> {
+    let is_error = result
+        .get("isError")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let mut chunks = Vec::new();
+    if let Some(arr) = result.get("content").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
+                if !t.is_empty() {
+                    chunks.push(t.to_string());
+                }
+            } else {
+                chunks.push(item.to_string());
+            }
+        }
+    } else if !result.is_null() {
+        chunks.push(result.to_string());
+    }
+
+    let joined = if chunks.is_empty() {
+        "(empty tool output)".to_string()
+    } else {
+        chunks.join("\n")
+    };
+
+    if is_error {
+        Err(joined)
+    } else {
+        Ok(joined)
+    }
+}
+
+pub async fn call_tool(
+    config: &McpServerConfig,
+    roblox_relay: &SharedRobloxRelay,
+    tool_name: &str,
+    arguments: Value,
+) -> Result<String, String> {
+    if config.transport == "stdio" {
+        let (_, _, maybe_result, _) =
+            run_stdio_sequence(config, Some((tool_name, arguments))).await?;
+        let res = maybe_result.unwrap_or(Value::Null);
+        return format_tool_output(&res);
+    }
+
+    if config.preset_kind == "roblox" && is_localhost_url(&config.url) {
+        let port = parse_port_from_url(&config.url, 44755);
+        let res = enqueue_roblox_job(
+            roblox_relay,
+            port,
+            "tools/call",
+            Some(tool_name),
+            Some(arguments),
+        )
+        .await?;
+        return format_tool_output(&res);
+    }
+
+    let client = Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let mut session_id: Option<String> = None;
+    let _ = http_rpc_call(
+        &client,
+        config,
+        &mut session_id,
+        Some(1),
+        "initialize",
+        json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": { "name": "g-ai-studio", "version": "0.1.5" }
+        }),
+    )
+    .await?;
+
+    let _ = http_rpc_call(
+        &client,
+        config,
+        &mut session_id,
+        None,
+        "notifications/initialized",
+        json!({}),
+    )
+    .await;
+
+    let res = http_rpc_call(
+        &client,
+        config,
+        &mut session_id,
+        Some(2),
+        "tools/call",
+        json!({
+            "name": tool_name,
+            "arguments": arguments,
+        }),
+    )
+    .await?;
+
+    format_tool_output(&res)
+}
+
+pub async fn fetch_engine_snapshot(
+    servers: &[McpServerConfig],
+    roblox_relay: &SharedRobloxRelay,
+) -> Result<String, String> {
+    let active: Vec<&McpServerConfig> = servers.iter().filter(|s| s.enabled).collect();
+    if active.is_empty() {
+        return Err("No game engine or MCP servers are enabled. Enable one in Plugins & MCP first.".to_string());
+    }
+
+    let mut sections = Vec::new();
+    for srv in active {
+        let probe_tool = srv
+            .discovered_tools
+            .iter()
+            .find(|t| {
+                matches!(
+                    t.name.as_str(),
+                    "list_workspace" | "get_scene_tree" | "get_hierarchy" | "list_outliner_actors"
+                )
+            })
+            .or_else(|| srv.discovered_tools.iter().find(|t| t.classified_read_only));
+
+        if let Some(tool) = probe_tool {
+            match call_tool(srv, roblox_relay, &tool.name, json!({})).await {
+                Ok(out) => {
+                    let trimmed = if out.len() > 4000 {
+                        format!("{}...\n(truncated)", &out[..4000])
+                    } else {
+                        out
+                    };
+                    sections.push(format!("## {} ({})\n```json\n{}\n```", srv.name, tool.name, trimmed));
+                }
+                Err(err) => {
+                    sections.push(format!("## {}\nStatus error: {}", srv.name, err));
+                }
+            }
+        } else {
+            let test = test_server_connection(srv, roblox_relay).await;
+            if test.ok {
+                let tool_names: Vec<String> = test.tools.iter().map(|t| t.name.clone()).collect();
+                sections.push(format!(
+                    "## {}\nConnected ({} tools: {})",
+                    srv.name,
+                    tool_names.len(),
+                    tool_names.join(", ")
+                ));
+            } else {
+                sections.push(format!(
+                    "## {}\nOffline: {}",
+                    srv.name,
+                    test.error.unwrap_or_else(|| "Unreachable".to_string())
+                ));
+            }
+        }
+    }
+
+    Ok(sections.join("\n\n"))
+}
