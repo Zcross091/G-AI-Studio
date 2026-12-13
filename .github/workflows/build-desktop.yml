@@ -1,11 +1,10 @@
 name: Build Desktop Apps
 
 # Build macOS, Windows, and Linux installers on every push to main.
-# Push a tag like v0.1.0 to also publish a GitHub Release with the installers.
+# Signed releases live in release-desktop.yml (push a v* tag there).
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -89,22 +88,4 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  release:
-    name: Publish GitHub Release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download all installers
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
 
-      - name: Create release with installers
-        uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/*
-          generate_release_notes: true

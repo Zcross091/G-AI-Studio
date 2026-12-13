@@ -177,6 +177,7 @@ bun run dev                 # http://localhost:3000
 | `bun run preview` | Serve the production build locally |
 | `bun run lint` | TypeScript check (`tsc --noEmit`) |
 | `bun run dev:desktop` | Electron shell against the dev server (`GAISTUDIO_DEV_URL` overrides the URL) |
+| `bun run bundle:updater` | Bundle the auto-updater (`src/updater.ts`) into `electron/updater.cjs` (runs automatically as part of `dist:*`) |
 | `bun run dist` | Package for the host platform into `release/` |
 | `bun run dist:mac` / `dist:win` / `dist:linux` | Platform installers (DMG/ZIP, NSIS, AppImage/DEB) |
 | `bun run clean` | Remove `dist/` and build artifacts |
@@ -229,11 +230,18 @@ Model selection is enforced server-side against an allow-list. High-thinking req
 ## Desktop Builds & CI
 
 - **Every push to `main`** — [`.github/workflows/build-desktop.yml`](.github/workflows/build-desktop.yml)
-  builds and uploads installers for macOS (arm64 + x64 DMG/ZIP), Windows (x64 NSIS), and Linux
-  (x64 AppImage + DEB) as 30-day artifacts.
-- **Tag `v*`** — the same workflow additionally publishes the installers to a GitHub Release.
-- Builds use `electron-builder --publish never`; artifacts land in `release/`. Desktop builds
-  are unsigned, so first launch may trigger SmartScreen (Windows) or Gatekeeper (macOS) prompts.
+  builds and uploads preview installers for macOS (arm64 + x64 DMG/ZIP), Windows (x64 NSIS), and
+  Linux (x64 AppImage + DEB) as 30-day artifacts.
+- **Tag `v*`** — [`release-desktop.yml`](.github/workflows/release-desktop.yml) builds the
+  release installers, signs them when signing secrets are configured (Windows Authenticode;
+  macOS Developer ID + notarization), and publishes a GitHub Release with the installers plus
+  update metadata (`latest*.yml`, `.blockmap`). Without secrets it falls back to unsigned
+  builds with a workflow warning — see the workflow header for the required secret names.
+- **In-place updates** — packaged apps check GitHub Releases via `electron-updater`
+  (`src/updater.ts`) and install new versions over the previous install, so users never
+  uninstall by hand. This requires a consistent signing identity across releases.
+- Builds use `electron-builder --publish never` with artifacts landing in `release/`; unsigned
+  builds may trigger SmartScreen (Windows) or Gatekeeper (macOS) prompts on first launch.
 
 ## Security
 

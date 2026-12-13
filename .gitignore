@@ -8,6 +8,7 @@ dist/
 build/
 release/
 out/
+electron/updater.cjs
 .vercel/
 
 # Desktop installer artifacts (electron-builder output in release/)

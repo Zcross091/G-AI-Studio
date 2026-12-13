@@ -15,10 +15,11 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "dev:desktop": "electron electron/main.cjs",
-    "dist": "electron-builder --publish never",
-    "dist:mac": "electron-builder --mac --publish never",
-    "dist:win": "electron-builder --win --publish never",
-    "dist:linux": "electron-builder --linux --publish never"
+    "bundle:updater": "esbuild src/updater.ts --bundle --platform=node --format=cjs --outfile=electron/updater.cjs --external:electron",
+    "dist": "bun run bundle:updater && electron-builder --publish never",
+    "dist:mac": "bun run bundle:updater && electron-builder --mac --publish never",
+    "dist:win": "bun run bundle:updater && electron-builder --win --publish never",
+    "dist:linux": "bun run bundle:updater && electron-builder --linux --publish never"
   },
   "build": {
     "appId": "app.gaistudio.desktop",
@@ -42,12 +43,20 @@
       }
     ],
     "asar": true,
-    "publish": null,
+    "publish": {
+      "provider": "github",
+      "owner": "Zcross091",
+      "repo": "G-AI-Studio",
+      "releaseType": "release"
+    },
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "build-resources/icon.png",
-      "hardenedRuntime": false,
+      "hardenedRuntime": true,
       "gatekeeperAssess": false,
+      "notarize": true,
+      "entitlements": "build-resources/entitlements.mac.plist",
+      "entitlementsInherit": "build-resources/entitlements.mac.plist",
       "target": [
         {
           "target": "dmg",
@@ -61,6 +70,10 @@
     },
     "win": {
       "icon": "build-resources/icon.png",
+      "signtoolOptions": {
+        "signingHashAlgorithms": ["sha256"],
+        "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+      },
       "target": [
         {
           "target": "nsis",
@@ -102,6 +115,7 @@
     "dotenv": "^17.2.3",
     "drizzle-kit": "^0.31.11",
     "drizzle-orm": "^0.45.4",
+    "electron-updater": "^6.8.11",
     "eslint": "^10.17.0",
     "express": "^4.21.2",
     "firebase": "^13.5.0",

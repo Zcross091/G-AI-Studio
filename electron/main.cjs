@@ -5,6 +5,15 @@ const path = require('path');
 const DEV_URL =
   process.env.GAISTUDIO_DEV_URL || process.env.STUDIODESK_DEV_URL || 'http://localhost:3000';
 
+// Optional in-place auto-update, bundled from src/updater.ts by
+// `bun run bundle:updater` during desktop packaging. Missing bundle
+// (dev runs before packaging) must never block app startup.
+try {
+  require('./updater.cjs').initAutoUpdates();
+} catch (error) {
+  console.warn('Auto-update unavailable:', error?.message ?? error);
+}
+
 function createWindow() {
   const mainWindow = new BrowserWindow({
     width: 1320,

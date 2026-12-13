@@ -1,0 +1,178 @@
+name: Release Desktop Apps
+
+# Signed releases with in-place auto-update metadata.
+#
+# Cut a release by pushing a version tag:  git tag v0.1.0 && git push origin v0.1.0
+# Builds are signed when the repository secrets below exist and fall back to
+# unsigned builds (with a warning) when they do not:
+#
+#   Windows Authenticode (PFX certificate, base64-encoded):
+#     WIN_CSC_BASE64       base64 of the .pfx signing certificate
+#     WIN_CSC_PASSWORD     certificate password
+#
+#   macOS Developer ID + notarization:
+#     MACOS_CERT_P12_BASE64  base64 of the "Developer ID Application" .p12
+#     MACOS_CERT_PASSWORD    .p12 password
+#     APPLE_ID               Apple ID email for notarization
+#     APPLE_APP_SPECIFIC_PASSWORD  app-specific password for that Apple ID
+#     APPLE_TEAM_ID          Apple Developer Team ID
+#
+# Consistent signing identity + electron-updater (see electron/main.cjs and
+# src/updater.ts) means each release installs over the previous version:
+# users update in place and never uninstall by hand. Installer assets plus
+# latest*.yml / .blockmap update metadata are attached to the GitHub Release.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Release build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    env:
+      HAVE_WIN_CERT: ${{ secrets.WIN_CSC_BASE64 != '' }}
+      HAVE_MAC_CERT: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            dist: dist:mac
+            artifact: G-AI-Studio-macOS
+          - os: windows-latest
+            dist: dist:win
+            artifact: G-AI-Studio-Windows
+          - os: ubuntu-latest
+            dist: dist:linux
+            artifact: G-AI-Studio-Linux
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache Electron downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: ${{ runner.os }}-electron-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot
+
+      - name: Prepare Windows signing certificate
+        if: runner.os == 'Windows' && env.HAVE_WIN_CERT == 'true'
+        shell: pwsh
+        env:
+          WIN_CSC_BASE64: ${{ secrets.WIN_CSC_BASE64 }}
+        run: |
+          $certPath = Join-Path $env:RUNNER_TEMP 'win-cert.pfx'
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WIN_CSC_BASE64))
+          "WIN_CERT_PATH=$certPath" >> $env:GITHUB_ENV
+
+      - name: Warn when Windows signing is unavailable
+        if: runner.os == 'Windows' && env.HAVE_WIN_CERT != 'true'
+        run: echo "::warning::WIN_CSC_BASE64 secret not set - building an unsigned Windows installer. Updates will not be trusted in place until signing is configured. See the header of this workflow."
+
+      - name: Prepare macOS signing certificate
+        if: runner.os == 'macOS' && env.HAVE_MAC_CERT == 'true'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+        run: |
+          python3 -c "import base64, os; open(os.path.join(os.environ['RUNNER_TEMP'], 'mac-cert.p12'), 'wb').write(base64.b64decode(os.environ['MACOS_CERT_P12_BASE64']))"
+          echo "MAC_CERT_PATH=$RUNNER_TEMP/mac-cert.p12" >> "$GITHUB_ENV"
+
+      - name: Warn when macOS signing is unavailable
+        if: runner.os == 'macOS' && env.HAVE_MAC_CERT != 'true'
+        run: echo "::warning::MACOS_CERT_P12_BASE64 secret not set - building an unsigned macOS app without notarization. See the header of this workflow."
+
+      # ELECTRON_BUILD=true makes Vite emit relative asset paths so the
+      # packaged app can load dist/index.html from inside app.asar.
+      - name: Build web app for desktop
+        env:
+          ELECTRON_BUILD: "true"
+        run: bun run build
+
+      # The dist:* scripts bundle src/updater.ts to electron/updater.cjs
+      # (in-place auto-update) before packaging.
+      - name: Package signed Windows app
+        if: runner.os == 'Windows'
+        env:
+          CSC_LINK: ${{ env.WIN_CERT_PATH }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_PASSWORD }}
+        run: bun run ${{ matrix.dist }}
+
+      - name: Package signed macOS app
+        if: runner.os == 'macOS'
+        env:
+          CSC_LINK: ${{ env.MAC_CERT_PATH }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bun run ${{ matrix.dist }}
+
+      - name: Package Linux app
+        if: runner.os == 'Linux'
+        run: bun run ${{ matrix.dist }}
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-${{ github.sha }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.AppImage
+            release/*.deb
+            release/*.blockmap
+            release/latest*.yml
+          if-no-files-found: error
+          retention-days: 90
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all release assets
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create release with signed installers and update metadata
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
