@@ -1,7 +1,7 @@
 {
   "name": "g-ai-studio",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "G AI Studio — native Windows Tauri v2 desktop studio calling the Gemini API directly",
   "author": "G AI Studio",
   "type": "module",
@@ -20,6 +20,7 @@
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/cli": "^2.13.1",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "@vitejs/plugin-react": "^6.1.1",
     "lucide-react": "^0.546.0",

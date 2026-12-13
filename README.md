@@ -192,12 +192,19 @@ On startup (packaged builds only), the app:
 1. Fetches `latest.json` from the latest GitHub Release via the Tauri updater plugin.
 2. Runs the candidate version through the local semver matcher (`src/lib/version.ts`) against
    the installed version — an explicit second gate on top of the plugin's own comparison.
-3. If a newer version exists, prompts to install. On confirmation it downloads the signed
-   NSIS update, verifies the minisign signature against the committed public key, installs in
-   place (passive mode), and restarts. No manual uninstall/reinstall is ever required.
+3. If a newer version exists, an in-app update card appears in the bottom-right corner with the
+   new version and an **Install & restart** button. It shows download progress, then hands off
+   to the NSIS installer, which verifies the minisign signature against the committed public
+   key, replaces the app in place, and relaunches it. No manual uninstall/reinstall is ever
+   required.
 
-Update failures (offline, no release yet) are logged and ignored; the app always starts
-normally.
+**Settings → Application Updates** shows the installed version, has a **Check for Updates**
+button, and re-offers the install at any time. If an install cannot complete (for example an
+antivirus blocks the downloaded installer), the card keeps the error on screen with **Retry**
+and **Download manually** actions instead of failing silently.
+
+Automatic startup checks never interrupt the app: when there is nothing new, or when the device
+is offline, the check is a no-op.
 
 ## Security
 

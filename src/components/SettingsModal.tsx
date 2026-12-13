@@ -1,17 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDownToLine,
   Check,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
   Keyboard,
   LogOut,
+  Package,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
+import {
+  downloadProgressPercent,
+  formatBytes,
+  type UpdaterState,
+} from '../lib/updater';
 import {
   GEMINI_MODELS,
   type AppPreferences,
@@ -27,6 +36,7 @@ interface SettingsModalProps {
   isDesktop: boolean;
   preferences: AppPreferences;
   shortcutError?: string | null;
+  updaterState: UpdaterState;
   onClose: () => void;
   onSaveApiKey: (key: string) => Promise<void>;
   onClearApiKey: () => Promise<void>;
@@ -34,6 +44,9 @@ interface SettingsModalProps {
   onLogoutGoogleOAuth: () => Promise<void>;
   onClearEmbeddedSessions: () => Promise<void>;
   onSavePreferences: (prefs: AppPreferences) => Promise<void>;
+  onCheckForUpdates: () => void;
+  onInstallUpdate: () => void;
+  onOpenReleases: () => void;
 }
 
 const PRESET_SHORTCUTS = ['Ctrl+Shift+G', 'Ctrl+Alt+G', 'Alt+Space', 'Ctrl+Shift+Space'];
@@ -93,6 +106,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onLogoutGoogleOAuth,
   onClearEmbeddedSessions,
   onSavePreferences,
+  updaterState,
+  onCheckForUpdates,
+  onInstallUpdate,
+  onOpenReleases,
 }) => {
   // Embedded WebView session state
   const [clearingWebSessions, setClearingWebSessions] = useState(false);
@@ -206,6 +223,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setSavingPrefs(false);
     }
   };
+
+  const updateBusy =
+    updaterState.status === 'downloading' || updaterState.status === 'installing';
+  const updateProgress = downloadProgressPercent(updaterState);
+  const updateStatusText = (() => {
+    switch (updaterState.status) {
+      case 'checking':
+        return 'Checking GitHub Releases for a signed build…';
+      case 'downloading':
+        return `Downloading v${updaterState.latestVersion ?? ''} — ${formatBytes(
+          updaterState.downloadedBytes,
+        )}${
+          updaterState.totalBytes ? ` of ${formatBytes(updaterState.totalBytes)}` : ''
+        }.`;
+      case 'installing':
+        return 'Installing now — G AI Studio will restart automatically.';
+      case 'current':
+        return `You are on the latest release (v${updaterState.currentVersion}).`;
+      case 'available':
+        return `v${updaterState.latestVersion} is available — you have v${updaterState.currentVersion}.`;
+      case 'error':
+        return updaterState.error ?? 'The last update attempt failed.';
+      default:
+        return 'Updates are signed and install in place — no uninstall or reinstall needed.';
+    }
+  })();
 
   return (
     <div
@@ -611,6 +654,104 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+          </section>
+
+          <div className="border-t border-[#232834]" />
+
+          {/* Application Updates */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <Package className="w-3.5 h-3.5 text-[#4F8BFF]" />
+                <span>Application Updates</span>
+              </div>
+              <span className="text-[11px] font-mono text-[#9CA3AF]">
+                v{updaterState.currentVersion || '—'}
+              </span>
+            </div>
+
+            <div className="rounded-lg border border-[#232834] bg-[#0B0D11] p-3.5 space-y-2.5">
+              <p
+                className={`text-xs leading-relaxed ${
+                  updaterState.status === 'error' ? 'text-[#FCA5A5]' : 'text-[#9CA3AF]'
+                }`}
+              >
+                {updateStatusText}
+              </p>
+
+              {updateBusy && (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#181C24]">
+                  <div
+                    className={`h-full rounded-full bg-[#4F8BFF] transition-[width] duration-200 ${
+                      updaterState.status === 'installing' ? 'w-full animate-pulse' : ''
+                    }`}
+                    style={
+                      updaterState.status === 'installing'
+                        ? undefined
+                        : { width: `${updateProgress ?? 12}%` }
+                    }
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                {updaterState.status === 'available' && (
+                  <button
+                    type="button"
+                    disabled={!isDesktop}
+                    onClick={onInstallUpdate}
+                    className="h-8 px-3 inline-flex items-center gap-1.5 rounded-md bg-[#4F8BFF] hover:bg-[#6BA0FF] disabled:opacity-50 text-xs font-semibold text-white transition-colors cursor-pointer"
+                  >
+                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                    <span>Install v{updaterState.latestVersion} &amp; restart</span>
+                  </button>
+                )}
+
+                {updaterState.status === 'error' && (
+                  <button
+                    type="button"
+                    disabled={!isDesktop}
+                    onClick={onInstallUpdate}
+                    className="h-8 px-3 inline-flex items-center gap-1.5 rounded-md bg-[#4F8BFF] hover:bg-[#6BA0FF] disabled:opacity-50 text-xs font-semibold text-white transition-colors cursor-pointer"
+                  >
+                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                    <span>Retry install</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!isDesktop || updateBusy || updaterState.status === 'checking'}
+                  onClick={onCheckForUpdates}
+                  className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#232834] bg-[#181C24] text-xs text-[#E5E7EB] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      updaterState.status === 'checking' ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>
+                    {updaterState.status === 'checking' ? 'Checking…' : 'Check for Updates'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!isDesktop}
+                  onClick={onOpenReleases}
+                  className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#232834] bg-[#181C24] text-xs text-[#9CA3AF] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Release Notes</span>
+                </button>
+              </div>
+
+              {!isDesktop && (
+                <p className="text-[11px] text-[#6B7280]">
+                  In-app updates are available in the installed Windows desktop app.
+                </p>
+              )}
             </div>
           </section>
         </div>

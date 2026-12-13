@@ -4,6 +4,7 @@ import { BrandLogo } from './components/BrandLogo';
 import { EmbeddedPoolView } from './components/EmbeddedPoolView';
 import { HistorySidebar } from './components/HistorySidebar';
 import { SettingsModal } from './components/SettingsModal';
+import { UpdateNotice } from './components/UpdateNotice';
 import { Workbench } from './components/Workbench';
 import {
   abortGeminiStream,
@@ -23,7 +24,8 @@ import {
   startGeminiStream,
   startGoogleOAuth,
 } from './lib/tauri';
-import { checkForAppUpdate } from './lib/updater';
+import { checkForAppUpdate, installAppUpdate, openReleasesPage } from './lib/updater';
+import { useUpdater } from './lib/useUpdater';
 import {
   DEFAULT_PREFERENCES,
   getModelSpec,
@@ -99,6 +101,7 @@ const MODE_TABS: Array<{ id: StudioMode; label: string }> = [
 
 export default function App() {
   const isDesktop = isTauriDesktop();
+  const updater = useUpdater();
   const [hydrated, setHydrated] = useState(false);
   const [hasApiKey, setHasApiKey] = useState(false);
   const [oauthProfile, setOauthProfile] = useState<OAuthProfile | null>(null);
@@ -492,6 +495,18 @@ export default function App() {
     }));
   };
 
+  const handleInstallUpdate = useCallback(() => {
+    void installAppUpdate();
+  }, []);
+
+  const handleCheckForUpdates = useCallback(() => {
+    void checkForAppUpdate({ manual: true });
+  }, []);
+
+  const handleOpenReleases = useCallback(() => {
+    void openReleasesPage();
+  }, []);
+
   const copyActiveBrief = useCallback(() => {
     const brief = buildProjectBrief(activeSession);
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
@@ -703,6 +718,7 @@ export default function App() {
         isDesktop={isDesktop}
         preferences={preferences}
         shortcutError={shortcutError}
+        updaterState={updater}
         onClose={() => setSettingsOpen(false)}
         onSaveApiKey={handleSaveApiKey}
         onClearApiKey={handleClearApiKey}
@@ -710,6 +726,15 @@ export default function App() {
         onLogoutGoogleOAuth={handleLogoutGoogleOAuth}
         onClearEmbeddedSessions={handleClearEmbeddedCookies}
         onSavePreferences={handleSavePreferences}
+        onCheckForUpdates={handleCheckForUpdates}
+        onInstallUpdate={handleInstallUpdate}
+        onOpenReleases={handleOpenReleases}
+      />
+
+      <UpdateNotice
+        state={updater}
+        onInstall={handleInstallUpdate}
+        onOpenReleases={handleOpenReleases}
       />
     </div>
   );
