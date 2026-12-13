@@ -105,7 +105,7 @@ export const DesktopShortcutsView: React.FC<DesktopShortcutsViewProps> = ({
   }, [recordingField]);
 
   const currentAppUrl =
-    typeof window !== 'undefined' ? window.location.origin : 'https://studiodesk.app';
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
 
   const handleSave = async () => {
     await onSaveProfile(draft);
@@ -123,7 +123,7 @@ export const DesktopShortcutsView: React.FC<DesktopShortcutsViewProps> = ({
   };
 
   const handleCopyAppleScript = async () => {
-    await navigator.clipboard.writeText(buildMacAppleScript('StudioDesk'));
+    await navigator.clipboard.writeText(buildMacAppleScript('G AI Studio'));
     setCopiedScript(true);
     setTimeout(() => setCopiedScript(false), 1800);
   };
@@ -137,7 +137,7 @@ export const DesktopShortcutsView: React.FC<DesktopShortcutsViewProps> = ({
               Global Shortcuts &amp; macOS Desktop Wrapper
             </h2>
             <p className="text-xs text-[#94A3B8] mt-1">
-              Summon or hide StudioDesk instantly over Blender, Xcode, or VS Code with a lightweight native WebKit footprint.
+              Summon or hide G AI Studio instantly over Blender, Xcode, or VS Code with a lightweight native WebKit footprint.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -235,7 +235,7 @@ export const DesktopShortcutsView: React.FC<DesktopShortcutsViewProps> = ({
                 />
               </label>
               <label className="flex items-center justify-between text-xs text-[#CBD5E1] cursor-pointer">
-                <span>Start StudioDesk in macOS menu bar at login</span>
+                <span>Start G AI Studio in macOS menu bar at login</span>
                 <input
                   type="checkbox"
                   checked={draft.launchAtLogin}
@@ -282,7 +282,7 @@ export const DesktopShortcutsView: React.FC<DesktopShortcutsViewProps> = ({
                 </span>
               </div>
               <p className="text-xs text-[#94A3B8] leading-relaxed">
-                Uses macOS native WKWebView instead of bundling Chromium—cutting memory usage drastically while registering <span className="font-mono text-[#CBD5E1]">{formatShortcutLabel(draft.summonShortcut)}</span> globally so you can summon or hide StudioDesk from Blender or any IDE.
+                Uses macOS native WKWebView instead of bundling Chromium—cutting memory usage drastically while registering <span className="font-mono text-[#CBD5E1]">{formatShortcutLabel(draft.summonShortcut)}</span> globally so you can summon or hide G AI Studio from Blender or any IDE.
               </p>
               <pre className="rounded-lg border border-[#232834] bg-[#0B0D11] p-3 text-[11px] font-mono text-[#94A3B8] overflow-x-auto max-h-56">
                 {buildTauriLibRs(draft)}
@@ -304,10 +304,10 @@ export const DesktopShortcutsView: React.FC<DesktopShortcutsViewProps> = ({
                 </button>
               </div>
               <p className="text-xs text-[#94A3B8] leading-relaxed">
-                If you install StudioDesk via Safari&apos;s <span className="font-mono text-[#CBD5E1]">Add to Dock</span>, paste this AppleScript into macOS Shortcuts and bind <span className="font-mono text-[#CBD5E1]">{formatShortcutLabel(draft.summonShortcut)}</span> to summon/hide the Dock app without compiling Rust.
+                If you install G AI Studio via Safari&apos;s <span className="font-mono text-[#CBD5E1]">Add to Dock</span>, paste this AppleScript into macOS Shortcuts and bind <span className="font-mono text-[#CBD5E1]">{formatShortcutLabel(draft.summonShortcut)}</span> to summon/hide the Dock app without compiling Rust.
               </p>
               <pre className="rounded-lg border border-[#232834] bg-[#0B0D11] p-3 text-[11px] font-mono text-[#94A3B8] overflow-x-auto max-h-36">
-                {buildMacAppleScript('StudioDesk')}
+                {buildMacAppleScript('G AI Studio')}
               </pre>
             </div>
           </section>

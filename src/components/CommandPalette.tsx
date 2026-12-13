@@ -133,7 +133,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="StudioDesk Command Palette"
+      aria-label="G AI Studio Command Palette"
     >
       <div
         className="w-full max-w-xl rounded-xl border border-[#2B3140] bg-[#12151B] overflow-hidden"

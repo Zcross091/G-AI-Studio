@@ -19,19 +19,19 @@ export default function PrivacyPage() {
     <LegalLayout
       active="privacy"
       title="Privacy Policy"
-      lede="This policy explains what StudioDesk collects, where it is stored, and which parts are sent to Google so features like Gemini responses and the Workspace drawer can work. We do not sell personal data, and the app contains no advertising or third-party analytics trackers."
+      lede="This policy explains what G AI Studio collects, where it is stored, and which parts are sent to Google so features like Gemini responses and the Workspace drawer can work. We do not sell personal data, and the app contains no advertising or third-party analytics trackers."
       toc={toc}
     >
       <Section id="collect" index={1} title="Information we collect">
         <p>
           <strong className="font-semibold text-white">Account information.</strong> When you
-          sign in with Google, Firebase Authentication verifies your identity. StudioDesk
+          sign in with Google, Firebase Authentication verifies your identity. G AI Studio
           stores your user ID, email address, display name, and profile photo URL in its
           PostgreSQL database to recognize your account.
         </p>
         <p>
           <strong className="font-semibold text-white">Content you create.</strong> When you
-          are signed in, StudioDesk saves the work you produce in the app:
+          are signed in, G AI Studio saves the work you produce in the app:
         </p>
         <LegalList>
           <li>Prompt sessions, including titles, system instructions, and model settings.</li>
@@ -42,7 +42,7 @@ export default function PrivacyPage() {
         </LegalList>
         <p>
           <strong className="font-semibold text-white">Workspace access.</strong> If you open
-          the Workspace drawer, StudioDesk requests Google permissions for services such as
+          the Workspace drawer, G AI Studio requests Google permissions for services such as
           Drive, Gmail, Docs, Sheets, Slides, Calendar, Tasks, Forms, Chat, Meet, and
           Contacts. The access token is kept in memory for the session only. It lives in
           browser memory (never localStorage or sessionStorage) and is cleared when you sign
@@ -69,7 +69,7 @@ export default function PrivacyPage() {
 
       <Section id="google" index={3} title="How information reaches Google">
         <p>
-          StudioDesk is built on Google platform services, so parts of your activity reach
+          G AI Studio is built on Google platform services, so parts of your activity reach
           Google by design:
         </p>
         <LegalList>
@@ -109,7 +109,7 @@ export default function PrivacyPage() {
 
       <Section id="choices" index={6} title="Your choices and controls">
         <LegalList>
-          <li>Use StudioDesk without signing in. Content stays on your device, except shortcut
+          <li>Use G AI Studio without signing in. Content stays on your device, except shortcut
             settings, which are cached locally as a fallback.</li>
           <li>Sign out at any time. Signing out clears the Workspace access token from memory.</li>
           <li>Revoke Workspace permissions in your Google Account settings.</li>
@@ -119,7 +119,7 @@ export default function PrivacyPage() {
 
       <Section id="local" index={7} title="Information stored on your device">
         <p>
-          StudioDesk stores your shortcut profile in your browser&apos;s local storage as a
+          G AI Studio stores your shortcut profile in your browser&apos;s local storage as a
           fallback for when the server is unreachable. The web app&apos;s service worker caches
           the app shell and assets on your device so the app can load offline. Clearing site
           data in your browser removes both.

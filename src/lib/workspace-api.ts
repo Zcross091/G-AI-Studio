@@ -442,7 +442,7 @@ export async function saveImageToGoogleDrive(
   const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
   const mimeType = match?.[1] ?? 'image/png';
   const base64Data = match?.[2] ?? '';
-  const boundary = 'studiodesk_boundary_7941';
+  const boundary = 'g_ai_studio_boundary_7941';
   const metadata = JSON.stringify({ name: filename, mimeType });
   const multipartBody = [
     `--${boundary}`,

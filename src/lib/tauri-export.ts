@@ -30,14 +30,14 @@ fn toggle_studio_window(app: &tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            // Configure macOS floating utility posture so StudioDesk stays crisp above Blender / IDEs
+            // Configure macOS floating utility posture so G AI Studio stays crisp above Blender / IDEs
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_always_on_top(${alwaysOnTop});
             }
 
             // Menu bar tray for instant zero-RAM-overhead toggle
-            let toggle_item = MenuItem::with_id(app, "toggle", "Summon / Hide StudioDesk (${shortcut})", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit StudioDesk", true, None::<&str>)?;
+            let toggle_item = MenuItem::with_id(app, "toggle", "Summon / Hide G AI Studio (${shortcut})", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit G AI Studio", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&toggle_item, &quit_item])?;
 
             let _tray = TrayIconBuilder::new()
@@ -65,7 +65,7 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running StudioDesk desktop wrapper");
+        .expect("error while running G AI Studio desktop wrapper");
 }
 `;
 }
@@ -76,9 +76,9 @@ export function buildTauriConfJson(appUrl: string, profile: ShortcutProfile): st
   return JSON.stringify(
     {
       $schema: 'https://schema.tauri.app/config/2',
-      productName: 'StudioDesk',
+      productName: 'G AI Studio',
       version: '1.0.0',
-      identifier: 'app.studiodesk.desktop',
+      identifier: 'app.gaistudio.desktop',
       build: {
         frontendDist: appUrl,
       },
@@ -87,7 +87,7 @@ export function buildTauriConfJson(appUrl: string, profile: ShortcutProfile): st
         windows: [
           {
             label: 'main',
-            title: 'StudioDesk',
+            title: 'G AI Studio',
             url: appUrl,
             width,
             height,
@@ -116,7 +116,7 @@ export function buildTauriConfJson(appUrl: string, profile: ShortcutProfile): st
   );
 }
 
-export function buildMacAppleScript(appName = 'StudioDesk'): string {
+export function buildMacAppleScript(appName = 'G AI Studio'): string {
   return `-- macOS Shortcuts / Automator Quick Action for Safari/Chrome Dock PWA
 -- Assign your global hotkey (${appName}) in System Settings > Keyboard > Keyboard Shortcuts > Services
 tell application "System Events"
@@ -139,7 +139,7 @@ export async function downloadTauriMacPackage(
   profile: ShortcutProfile,
 ): Promise<void> {
   const zip = new JSZip();
-  const root = zip.folder('studiodesk-macos-tauri');
+  const root = zip.folder('g-ai-studio-macos-tauri');
   if (!root) return;
 
   const srcTauri = root.folder('src-tauri')!;
@@ -150,12 +150,12 @@ export async function downloadTauriMacPackage(
   srcTauri.file(
     'Cargo.toml',
     `[package]
-name = "studiodesk"
+name = "g-ai-studio"
 version = "1.0.0"
 edition = "2021"
 
 [lib]
-name = "studiodesk_lib"
+name = "g_ai_studio_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -169,7 +169,7 @@ serde_json = "1"
 `,
   );
   srcTauri.file('build.rs', 'fn main() {\n    tauri_build::build()\n}\n');
-  srcDir.file('main.rs', '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]\n\nfn main() {\n    studiodesk_lib::run();\n}\n');
+  srcDir.file('main.rs', '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]\n\nfn main() {\n    g_ai_studio_lib::run();\n}\n');
   srcDir.file('lib.rs', buildTauriLibRs(profile));
   capDir.file(
     'default.json',
@@ -177,7 +177,7 @@ serde_json = "1"
       {
         $schema: '../gen/schemas/desktop-schema.json',
         identifier: 'default',
-        description: 'StudioDesk global shortcut and window focus capabilities',
+        description: 'G AI Studio global shortcut and window focus capabilities',
         windows: ['main'],
         permissions: [
           'core:default',
@@ -198,31 +198,31 @@ serde_json = "1"
     'build-macos.sh',
     `#!/usr/bin/env bash
 set -euo pipefail
-echo "Building StudioDesk native macOS WebKit wrapper (~10MB RAM footprint)..."
+echo "Building G AI Studio native macOS WebKit wrapper (~10MB RAM footprint)..."
 if ! command -v cargo >/dev/null 2>&1; then
   echo "Install Rust first: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
   exit 1
 fi
 cargo install tauri-cli --version "^2.0.0" --locked || true
 cargo tauri build --bundles dmg,app
-echo "Done! Find StudioDesk.app and .dmg inside src-tauri/target/release/bundle/"
+echo "Done! Find G AI Studio.app and .dmg inside src-tauri/target/release/bundle/"
 `,
   );
-  root.file('toggle-studiodesk-pwa.applescript', buildMacAppleScript('StudioDesk'));
+  root.file('toggle-g-ai-studio-pwa.applescript', buildMacAppleScript('G AI Studio'));
   root.file(
     'README.md',
-    `# StudioDesk Native macOS Wrapper (Tauri v2)
+    `# G AI Studio Native macOS Wrapper (Tauri v2)
 
 ## Configured Global Summon / Hide Hotkey
-- **Toggle StudioDesk from Blender / IDEs**: \`${profile.summonShortcut}\`
+- **Toggle G AI Studio from Blender / IDEs**: \`${profile.summonShortcut}\`
 - **Always on Top**: \`${profile.alwaysOnTop}\`
-- **Target StudioDesk URL**: \`${appUrl}\`
+- **Target G AI Studio URL**: \`${appUrl}\`
 
 ## Build on macOS (Apple Silicon & Intel)
 1. Install Rust (\`rustup.rs\`) and Xcode Command Line Tools (\`xcode-select --install\`).
 2. Run \`chmod +x build-macos.sh && ./build-macos.sh\`.
-3. Drag \`StudioDesk.app\` from \`src-tauri/target/release/bundle/macos/\` into \`/Applications\`.
-4. Grant Accessibility permission if prompted so \`${profile.summonShortcut}\` toggles StudioDesk instantly above Blender, VS Code, or Xcode.
+3. Drag \`G AI Studio.app\` from \`src-tauri/target/release/bundle/macos/\` into \`/Applications\`.
+4. Grant Accessibility permission if prompted so \`${profile.summonShortcut}\` toggles G AI Studio instantly above Blender, VS Code, or Xcode.
 `,
   );
 
@@ -230,7 +230,7 @@ echo "Done! Find StudioDesk.app and .dmg inside src-tauri/target/release/bundle/
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'studiodesk-macos-tauri.zip';
+  a.download = 'g-ai-studio-macos-tauri.zip';
   document.body.appendChild(a);
   a.click();
   a.remove();

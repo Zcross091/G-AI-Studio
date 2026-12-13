@@ -5,7 +5,7 @@ the app (`#/contributing`). The essentials:
 
 ## Setup
 
-StudioDesk uses Bun:
+G AI Studio uses Bun:
 
 ```bash
 bun install

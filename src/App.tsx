@@ -74,11 +74,15 @@ import type {
   WorkspaceServiceId,
 } from './types/studio';
 
-const LOCAL_SHORTCUTS_KEY = 'studiodesk_shortcuts_v1';
+const LOCAL_SHORTCUTS_KEY = 'g-ai-studio_shortcuts_v1';
+// Pre-rename key, read once as a fallback so existing users keep their shortcuts.
+const LEGACY_LOCAL_SHORTCUTS_KEY = 'studiodesk_shortcuts_v1';
 
 function loadLocalShortcuts(): ShortcutProfile {
   try {
-    const raw = localStorage.getItem(LOCAL_SHORTCUTS_KEY);
+    const raw =
+      localStorage.getItem(LOCAL_SHORTCUTS_KEY) ??
+      localStorage.getItem(LEGACY_LOCAL_SHORTCUTS_KEY);
     if (!raw) return DEFAULT_SHORTCUT_PROFILE;
     return { ...DEFAULT_SHORTCUT_PROFILE, ...JSON.parse(raw) };
   } catch {
@@ -698,11 +702,11 @@ export default function App() {
   const handleExportToDoc = (content: string) => {
     const token = requireWorkspaceToken();
     if (!token) return;
-    const title = `StudioDesk Output — ${new Date().toLocaleDateString()}`;
+    const title = `G AI Studio Output — ${new Date().toLocaleDateString()}`;
     setPendingConfirmation({
       title: `Save response to a new Google Doc?`,
       service: 'docs',
-      summary: 'StudioDesk will create a Google Doc in your Drive containing this Gemini output.',
+      summary: 'G AI Studio will create a Google Doc in your Drive containing this Gemini output.',
       details: [`Document Title: ${title}`, `Length: ${content.length} characters`],
       confirmLabel: 'Create Google Doc',
       onConfirm: async () => {
@@ -715,11 +719,11 @@ export default function App() {
   const handleCreateTaskFromOutput = (content: string) => {
     const token = requireWorkspaceToken();
     if (!token) return;
-    const firstLine = content.split('\n').find((l) => l.trim())?.slice(0, 90) || 'Review StudioDesk output';
+    const firstLine = content.split('\n').find((l) => l.trim())?.slice(0, 90) || 'Review G AI Studio output';
     setPendingConfirmation({
       title: 'Add response to Google Tasks?',
       service: 'tasks',
-      summary: 'StudioDesk will create a new task in your primary Google Tasks list.',
+      summary: 'G AI Studio will create a new task in your primary Google Tasks list.',
       details: [`Task Title: ${firstLine}`],
       confirmLabel: 'Create Task',
       onConfirm: async () => {
@@ -732,11 +736,11 @@ export default function App() {
   const handleDraftGmailFromOutput = (content: string) => {
     const token = requireWorkspaceToken();
     if (!token) return;
-    const subject = `StudioDesk Notes — ${new Date().toLocaleDateString()}`;
+    const subject = `G AI Studio Notes — ${new Date().toLocaleDateString()}`;
     setPendingConfirmation({
       title: 'Create a Gmail draft from this response?',
       service: 'gmail',
-      summary: 'StudioDesk will save this output in your Gmail Drafts folder without sending it.',
+      summary: 'G AI Studio will save this output in your Gmail Drafts folder without sending it.',
       details: [`Subject: ${subject}`, `Body: ${content.slice(0, 120)}…`],
       confirmLabel: 'Save Gmail Draft',
       onConfirm: async () => {
@@ -749,11 +753,11 @@ export default function App() {
   const handleSaveImageToDrive = (record: GeneratedImageRecord) => {
     const token = requireWorkspaceToken();
     if (!token) return;
-    const filename = `studiodesk-${record.resolution.toLowerCase()}-${Date.now()}.png`;
+    const filename = `g-ai-studio-${record.resolution.toLowerCase()}-${Date.now()}.png`;
     setPendingConfirmation({
       title: `Upload ${record.resolution} image to Google Drive?`,
       service: 'drive',
-      summary: 'StudioDesk will upload this generated image file to your Google Drive.',
+      summary: 'G AI Studio will upload this generated image file to your Google Drive.',
       details: [`Filename: ${filename}`, `Resolution: ${record.resolution} (${record.aspectRatio})`],
       confirmLabel: 'Upload to Drive',
       onConfirm: async () => {
@@ -790,9 +794,9 @@ export default function App() {
         <div className="w-full max-w-xl rounded-2xl border border-[#2B3345] bg-[#12151B] p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <img src="/icon.svg" alt="StudioDesk" className="w-6 h-6 rounded-md" />
+              <img src="/icon.svg" alt="G AI Studio" className="w-6 h-6 rounded-md" />
               <span className="font-display text-sm font-semibold text-white">
-                StudioDesk Quick-Summon HUD
+                G AI Studio Quick-Summon HUD
               </span>
             </div>
             <button
@@ -810,7 +814,7 @@ export default function App() {
             <kbd className="px-1.5 py-0.5 rounded bg-[#0B0D11] border border-[#232834] font-mono text-[#CBD5E1]">
               {formatShortcutLabel(shortcuts.summonShortcut)}
             </kbd>{' '}
-            at any time to hide or restore full StudioDesk alongside Blender or your IDE.
+            at any time to hide or restore full G AI Studio alongside Blender or your IDE.
           </p>
 
           <form
@@ -866,7 +870,7 @@ export default function App() {
           <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
             <img src="/icon.svg" alt="" className="w-5 h-5 rounded" />
             <span className="font-display text-sm font-semibold tracking-tight text-white">
-              StudioDesk
+              G AI Studio
             </span>
           </div>
         </div>

@@ -25,13 +25,13 @@ jobs:
         include:
           - os: macos-latest
             dist: dist:mac
-            artifact: StudioDesk-macOS
+            artifact: G-AI-Studio-macOS
           - os: windows-latest
             dist: dist:win
-            artifact: StudioDesk-Windows
+            artifact: G-AI-Studio-Windows
           - os: ubuntu-latest
             dist: dist:linux
-            artifact: StudioDesk-Linux
+            artifact: G-AI-Studio-Linux
 
     steps:
       - name: Check out repository

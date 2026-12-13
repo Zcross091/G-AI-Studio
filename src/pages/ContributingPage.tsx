@@ -17,7 +17,7 @@ export default function ContributingPage() {
     <LegalLayout
       active="contributing"
       title="Contributing"
-      lede="StudioDesk is open source, and contributions are welcome. This page covers how to run the project locally, what to include in a bug report, and what we look for in a pull request."
+      lede="G AI Studio is open source, and contributions are welcome. This page covers how to run the project locally, what to include in a bug report, and what we look for in a pull request."
       toc={toc}
     >
       <Section id="ways" index={1} title="Ways to contribute">
@@ -38,7 +38,7 @@ export default function ContributingPage() {
 
       <Section id="setup" index={2} title="Setting up locally">
         <p>
-          StudioDesk uses Bun. Clone the repository, install dependencies, copy the example
+          G AI Studio uses Bun. Clone the repository, install dependencies, copy the example
           environment file, and set your own Gemini API key:
         </p>
         <pre className="overflow-x-auto rounded-lg border border-[#232834] bg-[#12151B] p-4 font-mono text-[13px] leading-6 text-[#CBD5E1]">

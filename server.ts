@@ -610,7 +610,7 @@ async function startServer() {
 
   const port = Number(process.env.PORT ?? 3000);
   httpServer.listen(port, '0.0.0.0', () => {
-    console.log(`StudioDesk server listening on http://0.0.0.0:${port}`);
+    console.log(`G AI Studio server listening on http://0.0.0.0:${port}`);
   });
 }
 

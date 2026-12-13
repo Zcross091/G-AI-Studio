@@ -159,7 +159,7 @@ export async function authFetch(input: string, init: RequestInit = {}): Promise<
   await auth.authStateReady();
   const user = auth.currentUser;
   if (!user) {
-    throw new Error('Sign in with Google to save and sync your StudioDesk history.');
+    throw new Error('Sign in with Google to save and sync your G AI Studio history.');
   }
   const token = await user.getIdToken();
   const headers = new Headers(init.headers);

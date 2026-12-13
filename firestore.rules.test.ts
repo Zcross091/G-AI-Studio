@@ -1,6 +1,6 @@
 /**
  * Firestore Security Rules Verification Suite (Dirty Dozen Adversarial Payloads)
- * Maps directly to security_spec.md and firestore.rules for StudioDesk.
+ * Maps directly to security_spec.md and firestore.rules for G AI Studio.
  */
 
 export const DIRTY_DOZEN_TESTS = [

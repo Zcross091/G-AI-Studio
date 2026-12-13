@@ -1,12 +1,12 @@
 {
-  "name": "studiodesk",
+  "name": "g-ai-studio",
   "private": true,
   "version": "0.1.0",
-  "description": "StudioDesk — desktop and macOS companion for Google AI Studio",
-  "author": "StudioDesk",
+  "description": "G AI Studio — desktop and macOS companion for Google AI Studio",
+  "author": "G AI Studio",
   "type": "module",
   "main": "electron/main.cjs",
-  "desktopName": "app.studiodesk.desktop",
+  "desktopName": "app.gaistudio.desktop",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
@@ -21,8 +21,8 @@
     "dist:linux": "electron-builder --linux --publish never"
   },
   "build": {
-    "appId": "app.studiodesk.desktop",
-    "productName": "StudioDesk",
+    "appId": "app.gaistudio.desktop",
+    "productName": "G AI Studio",
     "directories": {
       "buildResources": "build-resources",
       "output": "release"
@@ -74,12 +74,12 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "StudioDesk"
+      "shortcutName": "G AI Studio"
     },
     "linux": {
       "icon": "build-resources/icon.png",
       "category": "Utility",
-      "maintainer": "StudioDesk contributors",
+      "maintainer": "G AI Studio contributors",
       "syncDesktopName": true,
       "target": [
         {

@@ -60,10 +60,10 @@ export default function LegalLayout({ active, title, lede, toc, children }: Lega
     <div className="min-h-screen bg-[#0B0D11] text-[#F1F5F9]">
       <header className="sticky top-0 z-40 border-b border-[#232834] bg-[#0B0D11]/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-          <a href="#/" className="flex shrink-0 items-center gap-2.5" aria-label="StudioDesk home">
+          <a href="#/" className="flex shrink-0 items-center gap-2.5" aria-label="G AI Studio home">
             <img src="icon.svg" alt="" className="h-6 w-6 rounded-md" />
             <span className="font-display text-sm font-semibold tracking-tight text-white">
-              StudioDesk
+              G AI Studio
             </span>
             <span className="hidden text-xs text-[#64748B] lg:inline">
               Desktop companion for Google AI Studio
@@ -143,7 +143,7 @@ export default function LegalLayout({ active, title, lede, toc, children }: Lega
       <footer className="border-t border-[#232834]">
         <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-6 text-xs text-[#64748B] sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p>
-            © 2026 StudioDesk contributors. Released under the{' '}
+            © 2026 G AI Studio contributors. Released under the{' '}
             <a href="#/license" className={linkClass}>
               MIT License
             </a>

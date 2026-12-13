@@ -98,7 +98,7 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   const handleDownload = (img: GeneratedImageRecord) => {
     const a = document.createElement('a');
     a.href = img.imageDataUrl;
-    a.download = `studiodesk-${img.resolution.toLowerCase()}-${img.id || Date.now()}.png`;
+    a.download = `g-ai-studio-${img.resolution.toLowerCase()}-${img.id || Date.now()}.png`;
     document.body.appendChild(a);
     a.click();
     a.remove();

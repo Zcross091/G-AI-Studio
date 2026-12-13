@@ -1,7 +1,9 @@
 const { app, BrowserWindow, shell } = require('electron');
 const path = require('path');
 
-const DEV_URL = process.env.STUDIODESK_DEV_URL || 'http://localhost:3000';
+// STUDIODESK_* names are legacy fallbacks from before the G AI Studio rename.
+const DEV_URL =
+  process.env.GAISTUDIO_DEV_URL || process.env.STUDIODESK_DEV_URL || 'http://localhost:3000';
 
 function createWindow() {
   const mainWindow = new BrowserWindow({
@@ -9,7 +11,7 @@ function createWindow() {
     height: 880,
     minWidth: 900,
     minHeight: 600,
-    title: 'StudioDesk',
+    title: 'G AI Studio',
     backgroundColor: '#0B0D11',
     autoHideMenuBar: true,
     icon: path.join(__dirname, '..', 'build-resources', 'icon.png'),
@@ -31,10 +33,10 @@ function createWindow() {
   if (!app.isPackaged) {
     // Dev: `bun run dev` (web server on :3000), then `bun run dev:desktop`.
     mainWindow.loadURL(DEV_URL);
-  } else if (process.env.STUDIODESK_URL) {
+  } else if (process.env.GAISTUDIO_URL || process.env.STUDIODESK_URL) {
     // Packaged build pointed at a hosted deployment, so the app's /api
     // routes (Gemini, sessions) are served by that deployment's backend.
-    mainWindow.loadURL(process.env.STUDIODESK_URL);
+    mainWindow.loadURL(process.env.GAISTUDIO_URL || process.env.STUDIODESK_URL);
   } else {
     // Packaged build, no hosted backend configured: load the static UI
     // bundled in the app. /api calls will fail until a backend is reachable.

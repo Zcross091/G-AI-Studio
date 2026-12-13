@@ -1,4 +1,4 @@
-# StudioDesk Firestore Security Specification
+# G AI Studio Firestore Security Specification
 
 ## 1. Data Invariants
 1. Every Firestore collection (`templates`, `workspacePins`, `keepNotes`) is strictly scoped under `/users/{userId}/...` where `{userId}` MUST equal `request.auth.uid`.

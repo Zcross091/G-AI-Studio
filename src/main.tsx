@@ -13,11 +13,11 @@ import './index.css';
 // build works on the web, as an installed PWA, and inside the Electron
 // desktop shell, none of which need server-side rewrite rules for them.
 const ROUTES: Record<string, { title: string; Page: ComponentType }> = {
-  '#/terms': { title: 'Terms of Service — StudioDesk', Page: TermsPage },
-  '#/privacy': { title: 'Privacy Policy — StudioDesk', Page: PrivacyPage },
-  '#/security': { title: 'Security — StudioDesk', Page: SecurityPage },
-  '#/contributing': { title: 'Contributing — StudioDesk', Page: ContributingPage },
-  '#/license': { title: 'License — StudioDesk', Page: LicensePage },
+  '#/terms': { title: 'Terms of Service — G AI Studio', Page: TermsPage },
+  '#/privacy': { title: 'Privacy Policy — G AI Studio', Page: PrivacyPage },
+  '#/security': { title: 'Security — G AI Studio', Page: SecurityPage },
+  '#/contributing': { title: 'Contributing — G AI Studio', Page: ContributingPage },
+  '#/license': { title: 'License — G AI Studio', Page: LicensePage },
 };
 
 const HOME_TITLE = document.title;

@@ -54,12 +54,12 @@ export const PWAInstallButton: React.FC<InstallButtonProps> = ({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Install StudioDesk"
+          aria-label="Install G AI Studio"
         >
           <div className="w-full max-w-md rounded-xl border border-[#232834] bg-[#12151B] p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-base font-semibold text-white">
-                {isIOS ? 'Install on iPhone or iPad' : 'Install StudioDesk on macOS & Desktop'}
+                {isIOS ? 'Install on iPhone or iPad' : 'Install G AI Studio on macOS & Desktop'}
               </h3>
               <button
                 type="button"
@@ -74,12 +74,12 @@ export const PWAInstallButton: React.FC<InstallButtonProps> = ({
               <ol className="space-y-2 text-sm text-[#CBD5E1] list-decimal list-inside">
                 <li>Tap the Share icon in Safari.</li>
                 <li>Scroll down and tap Add to Home Screen.</li>
-                <li>Launch StudioDesk in standalone window mode.</li>
+                <li>Launch G AI Studio in standalone window mode.</li>
               </ol>
             ) : (
               <div className="space-y-3 text-sm text-[#CBD5E1]">
                 <p>
-                  Run StudioDesk outside a heavy browser tab using either macOS Dock installation or the native Tauri v2 wrapper:
+                  Run G AI Studio outside a heavy browser tab using either macOS Dock installation or the native Tauri v2 wrapper:
                 </p>
                 <ol className="space-y-1.5 list-decimal list-inside text-[#94A3B8]">
                   <li>
@@ -88,7 +88,7 @@ export const PWAInstallButton: React.FC<InstallButtonProps> = ({
                   </li>
                   <li>
                     <strong className="text-[#F1F5F9]">Chrome / Edge / Arc:</strong> Click the install icon in the address bar or{' '}
-                    <span className="font-mono text-xs text-[#CBD5E1]">Save &amp; Share → Install StudioDesk</span>
+                    <span className="font-mono text-xs text-[#CBD5E1]">Save &amp; Share → Install G AI Studio</span>
                   </li>
                   <li>
                     <strong className="text-[#F1F5F9]">Native Tauri v2 (.app):</strong> Open Desktop &amp; Shortcuts to download the pre-configured macOS wrapper with OS-wide global hotkeys.
@@ -131,7 +131,7 @@ export const OfflineIndicator: React.FC = () => {
   return (
     <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-[#1B160D] px-3.5 py-2 text-xs font-medium text-amber-200">
       <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-      <span>Offline Mode — Cached StudioDesk shell active; live Gemini &amp; Workspace calls paused.</span>
+      <span>Offline Mode — Cached G AI Studio shell active; live Gemini &amp; Workspace calls paused.</span>
     </div>
   );
 };

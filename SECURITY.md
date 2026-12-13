@@ -22,9 +22,9 @@ this repo.
 
 ## Scope
 
-Reports about how StudioDesk handles accounts, tokens, and data belong here.
+Reports about how G AI Studio handles accounts, tokens, and data belong here.
 Reports about Google services themselves (Firebase, Gemini, Workspace APIs)
 belong with Google.
 
-The full description of StudioDesk's security controls is on the Security page
+The full description of G AI Studio's security controls is on the Security page
 of the app (`#/security`).

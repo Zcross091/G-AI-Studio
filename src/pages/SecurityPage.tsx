@@ -16,13 +16,13 @@ export default function SecurityPage() {
     <LegalLayout
       active="security"
       title="Security"
-      lede="This page summarizes how StudioDesk protects accounts and data, and how to report a vulnerability you find. It describes the controls in the current codebase rather than a future roadmap."
+      lede="This page summarizes how G AI Studio protects accounts and data, and how to report a vulnerability you find. It describes the controls in the current codebase rather than a future roadmap."
       toc={toc}
     >
       <Section id="accounts" index={1} title="How accounts are protected">
         <p>
           Sign-in uses Google through Firebase Authentication, so passwords are verified by
-          Google and never touch StudioDesk servers. The server verifies the Firebase ID token
+          Google and never touch G AI Studio servers. The server verifies the Firebase ID token
           on every protected API request and rejects requests with a missing or invalid token.
         </p>
       </Section>
@@ -100,7 +100,7 @@ export default function SecurityPage() {
           Security fixes land on the main branch of the repository first and ship in the next
           release. Fixes are not guaranteed for old versions or forks. Reports about Google
           services themselves (Firebase, Gemini, Workspace APIs) belong with Google; reports
-          about how StudioDesk uses those services belong here.
+          about how G AI Studio uses those services belong here.
         </p>
       </Section>
     </LegalLayout>

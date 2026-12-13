@@ -22,7 +22,7 @@ export class ErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error('StudioDesk ErrorBoundary caught:', error, info);
+    console.error('G AI Studio ErrorBoundary caught:', error, info);
   }
 
   render() {
@@ -31,7 +31,7 @@ export class ErrorBoundary extends React.Component<
         <div className="min-h-screen bg-[#0B0D11] text-[#F1F5F9] flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-[#12151B] border border-[#232834] rounded-xl p-6 space-y-4">
             <h1 className="font-display text-lg font-semibold text-white">
-              StudioDesk encountered a runtime error
+              G AI Studio encountered a runtime error
             </h1>
             <p className="text-sm text-[#94A3B8] break-words">
               {this.state.message}

@@ -180,12 +180,12 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
     }
 
     if (activeService === 'docs') {
-      const title = quickTitle.trim() || 'StudioDesk Notes';
-      const body = quickBody.trim() || 'Created from StudioDesk.';
+      const title = quickTitle.trim() || 'G AI Studio Notes';
+      const body = quickBody.trim() || 'Created from G AI Studio.';
       onRequestConfirmation({
         title: `Create Google Doc "${title}"?`,
         service: 'docs',
-        summary: 'StudioDesk will create a new Google Doc in your Google Drive with the content below.',
+        summary: 'G AI Studio will create a new Google Doc in your Google Drive with the content below.',
         details: [`Title: ${title}`, `Body length: ${body.length} characters`],
         confirmLabel: 'Create Google Doc',
         onConfirm: async () => {
@@ -201,14 +201,14 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
     }
 
     if (activeService === 'sheets') {
-      const title = quickTitle.trim() || 'StudioDesk Data Sheet';
-      const rows = (quickBody.trim() || 'Item,Notes\nTask 1,Created from StudioDesk')
+      const title = quickTitle.trim() || 'G AI Studio Data Sheet';
+      const rows = (quickBody.trim() || 'Item,Notes\nTask 1,Created from G AI Studio')
         .split('\n')
         .map((r) => r.split(',').map((c) => c.trim()));
       onRequestConfirmation({
         title: `Create Google Sheet "${title}"?`,
         service: 'sheets',
-        summary: 'StudioDesk will create a new spreadsheet and append your comma-separated rows.',
+        summary: 'G AI Studio will create a new spreadsheet and append your comma-separated rows.',
         details: [`Spreadsheet: ${title}`, `Rows to insert: ${rows.length}`],
         confirmLabel: 'Create Google Sheet',
         onConfirm: async () => {
@@ -224,11 +224,11 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
     }
 
     if (activeService === 'slides') {
-      const title = quickTitle.trim() || 'StudioDesk Presentation';
+      const title = quickTitle.trim() || 'G AI Studio Presentation';
       onRequestConfirmation({
         title: `Create Google Slides deck "${title}"?`,
         service: 'slides',
-        summary: 'StudioDesk will create a new blank presentation deck in your Google Drive.',
+        summary: 'G AI Studio will create a new blank presentation deck in your Google Drive.',
         details: [`Presentation title: ${title}`],
         confirmLabel: 'Create Slides Deck',
         onConfirm: async () => {
@@ -243,12 +243,12 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
     }
 
     if (activeService === 'tasks') {
-      const title = quickTitle.trim() || 'Follow up from StudioDesk';
+      const title = quickTitle.trim() || 'Follow up from G AI Studio';
       const notes = quickBody.trim();
       onRequestConfirmation({
         title: `Add Google Task "${title}"?`,
         service: 'tasks',
-        summary: 'StudioDesk will add this item to your primary Google Tasks list.',
+        summary: 'G AI Studio will add this item to your primary Google Tasks list.',
         details: [`Task: ${title}`, ...(notes ? [`Notes: ${notes}`] : [])],
         confirmLabel: 'Add Google Task',
         onConfirm: async () => {
@@ -270,7 +270,7 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
       onRequestConfirmation({
         title: `Create Calendar event "${summary}"?`,
         service: 'calendar',
-        summary: 'StudioDesk will schedule a 1-hour focus event on your primary Google Calendar.',
+        summary: 'G AI Studio will schedule a 1-hour focus event on your primary Google Calendar.',
         details: [
           `Event: ${summary}`,
           `Start: ${start.toLocaleString()}`,
@@ -281,7 +281,7 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
           await createCalendarEvent(
             workspaceToken,
             summary,
-            quickBody.trim() || 'Scheduled via StudioDesk',
+            quickBody.trim() || 'Scheduled via G AI Studio',
             start.toISOString(),
             end.toISOString(),
           );
@@ -297,12 +297,12 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
 
     if (activeService === 'gmail') {
       const to = quickRecipient.trim();
-      const subject = quickTitle.trim() || 'Update from StudioDesk';
+      const subject = quickTitle.trim() || 'Update from G AI Studio';
       const body = quickBody.trim() || '';
       onRequestConfirmation({
         title: `Create Gmail draft "${subject}"?`,
         service: 'gmail',
-        summary: 'StudioDesk will save a draft email in your Gmail Drafts folder (nothing is sent automatically).',
+        summary: 'G AI Studio will save a draft email in your Gmail Drafts folder (nothing is sent automatically).',
         details: [`To: ${to || '(blank)'}`, `Subject: ${subject}`, `Body length: ${body.length} chars`],
         confirmLabel: 'Save Gmail Draft',
         onConfirm: async () => {
@@ -321,7 +321,7 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
       onRequestConfirmation({
         title: 'Create instant Google Meet room?',
         service: 'meet',
-        summary: 'StudioDesk will create a new Google Meet conference space under your account.',
+        summary: 'G AI Studio will create a new Google Meet conference space under your account.',
         details: ['Action: POST https://meet.googleapis.com/v2/spaces'],
         confirmLabel: 'Create Meet Room',
         onConfirm: async () => {
@@ -348,7 +348,7 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
       onRequestConfirmation({
         title: `Post message to Google Chat?`,
         service: 'chat',
-        summary: 'StudioDesk will post the following message to your selected Google Chat space.',
+        summary: 'G AI Studio will post the following message to your selected Google Chat space.',
         details: [`Space: ${targetSpace}`, `Message: ${text}`],
         confirmLabel: 'Send Chat Message',
         onConfirm: async () => {
@@ -564,7 +564,7 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
         {activeService === 'keep' ? (
           <div className="space-y-3">
             <div className="rounded-lg border border-[#232834] bg-[#0B0D11] p-3 text-xs text-[#94A3B8] leading-relaxed">
-              Google Keep&apos;s REST API is limited to Enterprise Workspace domains with domain-wide delegation. StudioDesk provides real-time Firestore-synced Quick Notes here so consumer and Workspace accounts can attach notes to prompts instantly.
+              Google Keep&apos;s REST API is limited to Enterprise Workspace domains with domain-wide delegation. G AI Studio provides real-time Firestore-synced Quick Notes here so consumer and Workspace accounts can attach notes to prompts instantly.
             </div>
             {!userUid ? (
               <div className="py-6 flex flex-col items-center gap-3 text-center">

@@ -33,7 +33,7 @@ export default function LicensePage() {
     <LegalLayout
       active="license"
       title="License"
-      lede="StudioDesk is released under the MIT License. The short version is below, followed by the full license text exactly as it appears in the repository LICENSE file."
+      lede="G AI Studio is released under the MIT License. The short version is below, followed by the full license text exactly as it appears in the repository LICENSE file."
       toc={toc}
     >
       <Section id="summary" index={1} title="What the license allows">
@@ -61,7 +61,7 @@ export default function LicensePage() {
 
       <Section id="third-party" index={3} title="Third-party components">
         <p>
-          StudioDesk builds on open-source libraries such as React, Vite, Firebase, and the
+          G AI Studio builds on open-source libraries such as React, Vite, Firebase, and the
           Google GenAI SDK. Those components remain under their own licenses. Names such as
           Google, Gemini, Firebase, Gmail, and Google Workspace belong to their respective
           owners.

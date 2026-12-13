@@ -2,7 +2,7 @@
   "entities": {
     "PromptTemplate": {
       "title": "PromptTemplate",
-      "description": "A reusable StudioDesk system instruction and prompt preset synced across desktop windows.",
+      "description": "A reusable G AI Studio system instruction and prompt preset synced across desktop windows.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -126,7 +126,7 @@
     },
     "KeepNote": {
       "title": "KeepNote",
-      "description": "A StudioDesk quick note synced in real time for the Keep Workspace drawer tab.",
+      "description": "A G AI Studio quick note synced in real time for the Keep Workspace drawer tab.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -162,7 +162,7 @@
   "firestore": {
     "/users/{userId}/templates/{templateId}": {
       "schema": { "$ref": "#/entities/PromptTemplate" },
-      "description": "User-owned pinned prompt templates synced across StudioDesk windows."
+      "description": "User-owned pinned prompt templates synced across G AI Studio windows."
     },
     "/users/{userId}/workspacePins/{pinId}": {
       "schema": { "$ref": "#/entities/WorkspacePin" },
