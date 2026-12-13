@@ -206,6 +206,12 @@ and **Download manually** actions instead of failing silently.
 Automatic startup checks never interrupt the app: when there is nothing new, or when the device
 is offline, the check is a no-op.
 
+> **If an install aborts** with a "could not be closed / still running" style error, an
+> antivirus is holding `g-ai-studio.exe` open. Tauri's NSIS updater asks Windows Restart
+> Manager to shut down anything using that file and aborts when a holder cannot be stopped
+> (antivirus services usually cannot). Add the install folder — `%LOCALAPPDATA%\G AI Studio` —
+> to your antivirus exclusions, then retry from the update card.
+
 ## Security
 
 - **Key custody** — the Gemini API key lives in Windows Credential Manager (OS keyring),
