@@ -128,14 +128,20 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_PASSWORD }}
         run: bun run ${{ matrix.dist }}
 
+      # CSC_LINK must be unset (not empty) when no certificate is configured:
+      # electron-builder treats an empty CSC_LINK as a certificate path and fails.
       - name: Package signed macOS app
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && env.HAVE_MAC_CERT == 'true'
         env:
           CSC_LINK: ${{ env.MAC_CERT_PATH }}
           CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bun run ${{ matrix.dist }}
+
+      - name: Package unsigned macOS app
+        if: runner.os == 'macOS' && env.HAVE_MAC_CERT != 'true'
         run: bun run ${{ matrix.dist }}
 
       - name: Package Linux app
