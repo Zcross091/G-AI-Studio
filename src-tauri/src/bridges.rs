@@ -1,7 +1,15 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::models::{BridgeFile, BridgeTemplate};
+use tauri::{AppHandle, Emitter};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::models::{
+    BridgeExportProgressEvent, BridgeExportResult, BridgeFile, BridgeTemplate,
+    BridgeValidationResult,
+};
+use crate::storage;
 
 const ROBLOX_PLUGIN_LUA: &str = r#"-- G AI Studio Companion Plugin for Roblox Studio
 -- Save into %LOCALAPPDATA%\Roblox\Plugins\GAIStudioMCP.server.lua
@@ -1064,7 +1072,7 @@ fn default_roblox_plugins_dir() -> String {
     "%LOCALAPPDATA%\\Roblox\\Plugins".to_string()
 }
 
-pub fn get_bridge_templates() -> Vec<BridgeTemplate> {
+pub fn get_builtin_bridge_templates() -> Vec<BridgeTemplate> {
     vec![
         BridgeTemplate {
             preset_kind: "roblox".to_string(),
@@ -1072,9 +1080,11 @@ pub fn get_bridge_templates() -> Vec<BridgeTemplate> {
             default_port: 44755,
             install_hint: "Export into your Roblox Plugins folder, enable HTTP Requests in Game Settings -> Security, and enable this server in Plugins & MCP so G AI Studio listens on port 44755.".to_string(),
             suggested_target_dir: default_roblox_plugins_dir(),
+            has_overrides: false,
             files: vec![BridgeFile {
                 relative_path: "GAIStudioMCP.server.lua".to_string(),
                 content: ROBLOX_PLUGIN_LUA.to_string(),
+                is_overridden: false,
             }],
         },
         BridgeTemplate {
@@ -1083,14 +1093,17 @@ pub fn get_bridge_templates() -> Vec<BridgeTemplate> {
             default_port: 6505,
             install_hint: "Export into your Godot 4 project root (creates addons/g_ai_studio_mcp/), then enable \"G AI Studio MCP\" under Project -> Project Settings -> Plugins.".to_string(),
             suggested_target_dir: String::new(),
+            has_overrides: false,
             files: vec![
                 BridgeFile {
                     relative_path: "addons/g_ai_studio_mcp/plugin.cfg".to_string(),
                     content: GODOT_PLUGIN_CFG.to_string(),
+                    is_overridden: false,
                 },
                 BridgeFile {
                     relative_path: "addons/g_ai_studio_mcp/plugin.gd".to_string(),
                     content: GODOT_PLUGIN_GD.to_string(),
+                    is_overridden: false,
                 },
             ],
         },
@@ -1100,9 +1113,11 @@ pub fn get_bridge_templates() -> Vec<BridgeTemplate> {
             default_port: 6506,
             install_hint: "Export into your Unity project root (creates Assets/Editor/GAIStudioMcpBridge.cs). Unity compiles and starts the bridge automatically on port 6506.".to_string(),
             suggested_target_dir: String::new(),
+            has_overrides: false,
             files: vec![BridgeFile {
                 relative_path: "Assets/Editor/GAIStudioMcpBridge.cs".to_string(),
                 content: UNITY_BRIDGE_CS.to_string(),
+                is_overridden: false,
             }],
         },
         BridgeTemplate {
@@ -1111,12 +1126,330 @@ pub fn get_bridge_templates() -> Vec<BridgeTemplate> {
             default_port: 6507,
             install_hint: "Export into your Unreal project root (creates Content/Python/init_unreal.py), enable \"Python Editor Script Plugin\", and restart Unreal Editor.".to_string(),
             suggested_target_dir: String::new(),
+            has_overrides: false,
             files: vec![BridgeFile {
                 relative_path: "Content/Python/init_unreal.py".to_string(),
                 content: UNREAL_BRIDGE_PY.to_string(),
+                is_overridden: false,
             }],
         },
     ]
+}
+
+fn apply_overrides(
+    mut templates: Vec<BridgeTemplate>,
+    overrides: &HashMap<String, HashMap<String, String>>,
+) -> Vec<BridgeTemplate> {
+    for tpl in &mut templates {
+        if let Some(file_map) = overrides.get(&tpl.preset_kind) {
+            for file in &mut tpl.files {
+                if let Some(custom) = file_map.get(&file.relative_path) {
+                    file.content = custom.clone();
+                    file.is_overridden = true;
+                    tpl.has_overrides = true;
+                }
+            }
+        }
+    }
+    templates
+}
+
+pub fn get_bridge_templates(app: &AppHandle) -> Vec<BridgeTemplate> {
+    let overrides = storage::load_bridge_overrides(app);
+    apply_overrides(get_builtin_bridge_templates(), &overrides)
+}
+
+pub fn save_bridge_template_override(
+    app: &AppHandle,
+    preset_kind: &str,
+    relative_path: &str,
+    content: &str,
+) -> Result<BridgeTemplate, String> {
+    let builtins = get_builtin_bridge_templates();
+    let target_tpl = builtins
+        .iter()
+        .find(|t| t.preset_kind == preset_kind)
+        .ok_or_else(|| format!("Unknown engine preset '{preset_kind}'."))?;
+
+    let builtin_file = target_tpl
+        .files
+        .iter()
+        .find(|f| f.relative_path == relative_path)
+        .ok_or_else(|| format!("Unknown bridge file '{relative_path}' for '{preset_kind}'."))?;
+
+    let mut overrides = storage::load_bridge_overrides(app);
+    if content == builtin_file.content {
+        if let Some(map) = overrides.get_mut(preset_kind) {
+            map.remove(relative_path);
+            if map.is_empty() {
+                overrides.remove(preset_kind);
+            }
+        }
+    } else {
+        overrides
+            .entry(preset_kind.to_string())
+            .or_default()
+            .insert(relative_path.to_string(), content.to_string());
+    }
+
+    storage::save_bridge_overrides(app, &overrides)?;
+
+    get_bridge_templates(app)
+        .into_iter()
+        .find(|t| t.preset_kind == preset_kind)
+        .ok_or_else(|| format!("Unknown engine preset '{preset_kind}'."))
+}
+
+pub fn reset_bridge_template_override(
+    app: &AppHandle,
+    preset_kind: &str,
+    relative_path: Option<&str>,
+) -> Result<BridgeTemplate, String> {
+    let builtins = get_builtin_bridge_templates();
+    if !builtins.iter().any(|t| t.preset_kind == preset_kind) {
+        return Err(format!("Unknown engine preset '{preset_kind}'."));
+    }
+
+    let mut overrides = storage::load_bridge_overrides(app);
+    match relative_path {
+        Some(rel) => {
+            if let Some(map) = overrides.get_mut(preset_kind) {
+                map.remove(rel);
+                if map.is_empty() {
+                    overrides.remove(preset_kind);
+                }
+            }
+        }
+        None => {
+            overrides.remove(preset_kind);
+        }
+    }
+
+    storage::save_bridge_overrides(app, &overrides)?;
+
+    get_bridge_templates(app)
+        .into_iter()
+        .find(|t| t.preset_kind == preset_kind)
+        .ok_or_else(|| format!("Unknown engine preset '{preset_kind}'."))
+}
+
+/// Strip comments and quoted strings for lightweight delimiter sanity checking.
+fn strip_code_literals(source: &str, ext: &str) -> String {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+
+    let supports_hash_comment = matches!(ext, "py" | "gd");
+    let supports_slash_comment = matches!(ext, "cs");
+    let supports_lua_comment = ext == "lua";
+
+    while i < len {
+        let b = bytes[i];
+
+        // Triple-quoted Python strings
+        if ext == "py" && i + 2 < len && ((b == b'"' && bytes[i + 1] == b'"' && bytes[i + 2] == b'"')
+            || (b == b'\'' && bytes[i + 1] == b'\'' && bytes[i + 2] == b'\''))
+        {
+            let q = b;
+            i += 3;
+            while i + 2 < len && !(bytes[i] == q && bytes[i + 1] == q && bytes[i + 2] == q) {
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            i = (i + 3).min(len);
+            out.push(' ');
+            continue;
+        }
+
+        // Line comments
+        if (supports_hash_comment && b == b'#')
+            || (supports_slash_comment && i + 1 < len && b == b'/' && bytes[i + 1] == b'/')
+            || (supports_lua_comment && i + 1 < len && b == b'-' && bytes[i + 1] == b'-')
+        {
+            // Check Lua block comment --[[ ... ]]
+            if supports_lua_comment && i + 3 < len && bytes[i + 2] == b'[' && bytes[i + 3] == b'[' {
+                i += 4;
+                while i + 1 < len && !(bytes[i] == b']' && bytes[i + 1] == b']') {
+                    if bytes[i] == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+                out.push(' ');
+                continue;
+            }
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+
+        // C# block comments /* ... */
+        if supports_slash_comment && i + 1 < len && b == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            i = (i + 2).min(len);
+            out.push(' ');
+            continue;
+        }
+
+        // Quoted strings ("..." or '...')
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote || bytes[i] == b'\n' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+
+        // Preserve ASCII / UTF-8 safely
+        if let Some(ch) = source[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    out
+}
+
+fn check_balanced_delimiters(stripped: &str, rel_path: &str, errors: &mut Vec<String>) {
+    let mut stack: Vec<(char, usize)> = Vec::new();
+    for (line_idx, line) in stripped.lines().enumerate() {
+        let line_no = line_idx + 1;
+        for ch in line.chars() {
+            match ch {
+                '(' | '[' | '{' => stack.push((ch, line_no)),
+                ')' | ']' | '}' => {
+                    let expected = match ch {
+                        ')' => '(',
+                        ']' => '[',
+                        '}' => '{',
+                        _ => unreachable!(),
+                    };
+                    match stack.pop() {
+                        Some((open, _)) if open == expected => {}
+                        Some((open, open_line)) => {
+                            errors.push(format!(
+                                "{rel_path}: line {line_no}: mismatched '{ch}' (expected closing for '{open}' from line {open_line})."
+                            ));
+                            return;
+                        }
+                        None => {
+                            errors.push(format!(
+                                "{rel_path}: line {line_no}: unexpected closing '{ch}'."
+                            ));
+                            return;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some((open, line_no)) = stack.pop() {
+        errors.push(format!(
+            "{rel_path}: line {line_no}: unclosed '{open}'."
+        ));
+    }
+}
+
+pub fn validate_bridge_files(files: &[BridgeFile]) -> BridgeValidationResult {
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+
+    for file in files {
+        let rel = &file.relative_path;
+        let trimmed = file.content.trim();
+        if trimmed.is_empty() {
+            errors.push(format!("{rel}: file content cannot be empty."));
+            continue;
+        }
+
+        let ext = Path::new(rel)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+
+        if ext == "cfg" {
+            if !trimmed.contains("[plugin]") {
+                errors.push(format!("{rel}: missing [plugin] section header."));
+            }
+            if !trimmed.lines().any(|l| l.contains('=')) {
+                warnings.push(format!("{rel}: no key=value entries found."));
+            }
+            continue;
+        }
+
+        let stripped = strip_code_literals(&file.content, &ext);
+        check_balanced_delimiters(&stripped, rel, &mut errors);
+
+        match ext.as_str() {
+            "lua" => {
+                if !stripped.contains("local ") && !stripped.contains("function") {
+                    warnings.push(format!("{rel}: no Luau declarations or functions found."));
+                }
+                let words: Vec<&str> = stripped
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                let funcs = words.iter().filter(|w| **w == "function").count();
+                let thens = words.iter().filter(|w| **w == "then").count();
+                let elseifs = words.iter().filter(|w| **w == "elseif").count();
+                let dos = words.iter().filter(|w| **w == "do").count();
+                let ends = words.iter().filter(|w| **w == "end").count();
+                let openers = funcs + thens.saturating_sub(elseifs) + dos;
+                if openers != ends {
+                    errors.push(format!(
+                        "{rel}: unbalanced Luau blocks ({openers} block openers vs {ends} 'end' keywords)."
+                    ));
+                }
+            }
+            "gd" => {
+                if !stripped.contains("extends ") {
+                    warnings.push(format!("{rel}: missing 'extends' class declaration."));
+                }
+            }
+            "cs" => {
+                if !stripped.contains("class ") {
+                    errors.push(format!("{rel}: missing C# 'class' declaration."));
+                }
+            }
+            "py" => {
+                if !stripped.contains("def ") && !stripped.contains("class ") {
+                    warnings.push(format!("{rel}: no Python function or class definitions found."));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    BridgeValidationResult {
+        valid: errors.is_empty(),
+        errors,
+        warnings,
+    }
 }
 
 fn safe_join_relative(base: &Path, rel: &str) -> Result<PathBuf, String> {
@@ -1130,23 +1463,71 @@ fn safe_join_relative(base: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(joined)
 }
 
-pub fn export_bridge_files(preset_kind: &str, target_dir: &str) -> Result<Vec<String>, String> {
+pub fn export_bridge_files(
+    app: &AppHandle,
+    preset_kind: &str,
+    target_dir: &str,
+    open_folder: bool,
+) -> Result<BridgeExportResult, String> {
     let trimmed = target_dir.trim();
     if trimmed.is_empty() {
         return Err("Enter the target project or plugins folder path.".to_string());
     }
 
-    let template = get_bridge_templates()
+    let template = get_bridge_templates(app)
         .into_iter()
         .find(|t| t.preset_kind == preset_kind)
         .ok_or_else(|| format!("Unknown engine preset '{preset_kind}'."))?;
+
+    let total = template.files.len();
+    for (idx, file) in template.files.iter().enumerate() {
+        let _ = app.emit(
+            "bridge:export-progress",
+            BridgeExportProgressEvent {
+                preset_kind: preset_kind.to_string(),
+                relative_path: file.relative_path.clone(),
+                index: idx,
+                total,
+                status: "validating".to_string(),
+                message: None,
+            },
+        );
+    }
+
+    let validation = validate_bridge_files(&template.files);
+    if !validation.valid {
+        let msg = validation.errors.join(" ");
+        let _ = app.emit(
+            "bridge:export-progress",
+            BridgeExportProgressEvent {
+                preset_kind: preset_kind.to_string(),
+                relative_path: String::new(),
+                index: 0,
+                total,
+                status: "error".to_string(),
+                message: Some(msg.clone()),
+            },
+        );
+        return Err(format!("Bridge template validation failed: {msg}"));
+    }
 
     let base = PathBuf::from(trimmed);
     fs::create_dir_all(&base)
         .map_err(|e| format!("Failed to access target directory '{trimmed}': {e}"))?;
 
     let mut written = Vec::new();
-    for file in template.files {
+    for (idx, file) in template.files.iter().enumerate() {
+        let _ = app.emit(
+            "bridge:export-progress",
+            BridgeExportProgressEvent {
+                preset_kind: preset_kind.to_string(),
+                relative_path: file.relative_path.clone(),
+                index: idx,
+                total,
+                status: "writing".to_string(),
+                message: None,
+            },
+        );
         let dest = safe_join_relative(&base, &file.relative_path)?;
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)
@@ -1155,7 +1536,69 @@ pub fn export_bridge_files(preset_kind: &str, target_dir: &str) -> Result<Vec<St
         fs::write(&dest, &file.content)
             .map_err(|e| format!("Failed to write '{}': {e}", dest.display()))?;
         written.push(dest.to_string_lossy().to_string());
+        let _ = app.emit(
+            "bridge:export-progress",
+            BridgeExportProgressEvent {
+                preset_kind: preset_kind.to_string(),
+                relative_path: file.relative_path.clone(),
+                index: idx + 1,
+                total,
+                status: "done".to_string(),
+                message: None,
+            },
+        );
     }
 
-    Ok(written)
+    let opened_folder = if open_folder {
+        app.opener()
+            .open_path(base.to_string_lossy().to_string(), None::<&str>)
+            .is_ok()
+    } else {
+        false
+    };
+
+    Ok(BridgeExportResult {
+        written,
+        validation,
+        opened_folder,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_builtin_bridge_templates_pass_syntax_validation() {
+        for tpl in get_builtin_bridge_templates() {
+            let res = validate_bridge_files(&tpl.files);
+            assert!(
+                res.valid && res.errors.is_empty() && res.warnings.is_empty(),
+                "Template '{}' failed validation: errors={:?}, warnings={:?}",
+                tpl.preset_kind,
+                res.errors,
+                res.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn validation_catches_unbalanced_braces_and_lua_blocks() {
+        let bad_lua = BridgeFile {
+            relative_path: "broken.lua".to_string(),
+            content: "local function foo()\n  if true then\n    print('hi')\nend\n".to_string(),
+            is_overridden: true,
+        };
+        let lua_res = validate_bridge_files(&[bad_lua]);
+        assert!(!lua_res.valid);
+        assert!(!lua_res.errors.is_empty());
+
+        let bad_cs = BridgeFile {
+            relative_path: "Broken.cs".to_string(),
+            content: "public class Broken { void Run() { }".to_string(),
+            is_overridden: true,
+        };
+        let cs_res = validate_bridge_files(&[bad_cs]);
+        assert!(!cs_res.valid);
+    }
 }

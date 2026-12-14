@@ -1,15 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Check, MessageSquare, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
-import type { Session } from '../types';
+import { Check, Download, MessageSquare, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import type { Session, SessionExportFormat } from '../types';
 
 interface HistorySidebarProps {
   sessions: Session[];
   activeSessionId: string;
   summonShortcut: string;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
   onRenameSession: (id: string, title: string) => void;
   onDeleteSession: (id: string) => void;
+  onExportSession?: (session: Session, format: SessionExportFormat) => void;
 }
 
 function formatRelativeTime(epochMs: number): string {
@@ -28,14 +30,17 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   sessions,
   activeSessionId,
   summonShortcut,
+  searchInputRef,
   onSelectSession,
   onNewSession,
   onRenameSession,
   onDeleteSession,
+  onExportSession,
 }) => {
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
+  const [exportMenuId, setExportMenuId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -43,7 +48,21 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
     return sessions.filter((s) => {
       if (s.title.toLowerCase().includes(q)) return true;
       if (s.systemInstruction.toLowerCase().includes(q)) return true;
-      return s.messages.some((m) => m.text.toLowerCase().includes(q));
+      return s.messages.some((m) => {
+        if (m.text.toLowerCase().includes(q)) return true;
+        if (m.thought && m.thought.toLowerCase().includes(q)) return true;
+        if (
+          m.toolCalls?.some(
+            (tc) =>
+              tc.toolName.toLowerCase().includes(q) ||
+              tc.serverName.toLowerCase().includes(q) ||
+              (tc.output && tc.output.toLowerCase().includes(q)),
+          )
+        ) {
+          return true;
+        }
+        return false;
+      });
     });
   }, [sessions, query]);
 
@@ -77,10 +96,21 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
+            ref={searchInputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter history..."
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                if (query) {
+                  setQuery('');
+                } else {
+                  e.currentTarget.blur();
+                }
+              }
+            }}
+            placeholder="Filter history... (Ctrl+F)"
+            aria-label="Filter conversation history"
             className="w-full h-8 pl-8 pr-7 rounded-md bg-[#0B0D11] border border-[#232834] text-xs text-[#F3F4F6] placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
           />
           {query && (
@@ -99,7 +129,9 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
       {/* Saved Sessions */}
       <div className="px-3 pt-3 pb-1.5 flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
         <span>Local History</span>
-        <span className="font-mono tabular-nums">{sessions.length}</span>
+        <span className="font-mono tabular-nums">
+          {query.trim() ? `${filtered.length}/${sessions.length}` : sessions.length}
+        </span>
       </div>
 
       <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-0.5">
@@ -169,7 +201,21 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                         <span>{formatRelativeTime(session.updatedAt)}</span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                    <div className="relative flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                      {onExportSession && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExportMenuId((curr) => (curr === session.id ? null : session.id));
+                          }}
+                          className="p-1 rounded text-[#6B7280] hover:text-white hover:bg-[#232834] cursor-pointer"
+                          title="Export conversation"
+                          aria-label="Export conversation"
+                        >
+                          <Download className="w-3 h-3" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => startRename(session, e)}
@@ -183,6 +229,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          setExportMenuId(null);
                           onDeleteSession(session.id);
                         }}
                         className="p-1 rounded text-[#6B7280] hover:text-[#DC2626] hover:bg-[#232834] cursor-pointer"
@@ -191,6 +238,33 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
+
+                      {onExportSession && exportMenuId === session.id && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute right-0 top-7 z-30 w-36 rounded-lg border border-[#232834] bg-[#12151B] shadow-lg p-1 text-left"
+                        >
+                          {(
+                            [
+                              ['markdown', 'Markdown (.md)'],
+                              ['json', 'JSON (.json)'],
+                              ['text', 'Plain Text (.txt)'],
+                            ] as const
+                          ).map(([fmt, label]) => (
+                            <button
+                              key={fmt}
+                              type="button"
+                              onClick={() => {
+                                setExportMenuId(null);
+                                onExportSession(session, fmt);
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded text-[11px] text-[#E5E7EB] hover:bg-[#181C24] hover:text-white text-left cursor-pointer"
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </>
                 )}

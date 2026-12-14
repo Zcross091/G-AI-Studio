@@ -1,12 +1,19 @@
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde_json::Value;
+use base64::engine::general_purpose::{STANDARD as B64_STANDARD, URL_SAFE_NO_PAD as B64_URL_SAFE};
+use base64::Engine as _;
+use ring::rand::SystemRandom;
+use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
+use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 
-use crate::models::{OAuthProfile, StoredOAuthCredentials};
+use crate::models::{
+    CredentialHealthInfo, OAuthProfile, ServiceAccountStatus, StoredOAuthCredentials,
+    StoredServiceAccount,
+};
 use crate::storage;
 
 const GOOGLE_AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -424,4 +431,322 @@ pub async fn get_valid_access_token() -> Result<String, String> {
     storage::save_oauth_credentials(&creds)?;
 
     Ok(new_token)
+}
+
+fn decode_pkcs8_pem(pem: &str) -> Result<Vec<u8>, String> {
+    let mut b64 = String::with_capacity(pem.len());
+    let mut in_body = false;
+    for line in pem.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("-----BEGIN PRIVATE KEY-----") {
+            in_body = true;
+            continue;
+        }
+        if trimmed.starts_with("-----END PRIVATE KEY-----") {
+            break;
+        }
+        if in_body || !trimmed.starts_with("-----") {
+            b64.push_str(trimmed);
+        }
+    }
+    if b64.is_empty() {
+        return Err("Service account private_key PEM is empty or invalid.".to_string());
+    }
+    B64_STANDARD
+        .decode(b64.as_bytes())
+        .map_err(|e| format!("Failed decoding service account PKCS#8 private key: {e}"))
+}
+
+fn sign_rs256_jwt(
+    client_email: &str,
+    private_key_pem: &str,
+    token_uri: &str,
+) -> Result<String, String> {
+    let der = decode_pkcs8_pem(private_key_pem)?;
+    let key_pair = RsaKeyPair::from_pkcs8(&der)
+        .map_err(|e| format!("Invalid RSA PKCS#8 private key in service account JSON: {e}"))?;
+
+    let now = now_epoch_secs();
+    let header = serde_json::to_vec(&json!({
+        "alg": "RS256",
+        "typ": "JWT"
+    }))
+    .map_err(|e| format!("Failed encoding JWT header: {e}"))?;
+    let claims = serde_json::to_vec(&json!({
+        "iss": client_email,
+        "scope": "https://www.googleapis.com/auth/generative-language https://www.googleapis.com/auth/cloud-platform",
+        "aud": token_uri,
+        "iat": now,
+        "exp": now.saturating_add(3600),
+    }))
+    .map_err(|e| format!("Failed encoding JWT claims: {e}"))?;
+
+    let signing_input = format!(
+        "{}.{}",
+        B64_URL_SAFE.encode(&header),
+        B64_URL_SAFE.encode(&claims)
+    );
+
+    let rng = SystemRandom::new();
+    let mut sig = vec![0u8; key_pair.public().modulus_len()];
+    key_pair
+        .sign(&RSA_PKCS1_SHA256, &rng, signing_input.as_bytes(), &mut sig)
+        .map_err(|_| "Failed signing service account JWT assertion.".to_string())?;
+
+    Ok(format!("{signing_input}.{}", B64_URL_SAFE.encode(&sig)))
+}
+
+async fn mint_service_account_token(sa: &mut StoredServiceAccount) -> Result<String, String> {
+    let parsed_uri = Url::parse(sa.token_uri.trim())
+        .map_err(|e| format!("Invalid service account token_uri: {e}"))?;
+    if parsed_uri.scheme() != "https" {
+        return Err("Service account token_uri must use https://.".to_string());
+    }
+
+    let assertion = sign_rs256_jwt(&sa.client_email, &sa.private_key_pem, parsed_uri.as_str())?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTPS client: {e}"))?;
+
+    let res = client
+        .post(parsed_uri.as_str())
+        .form(&[
+            ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
+            ("assertion", assertion.as_str()),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("Service account token request failed: {e}"))?;
+
+    if !res.status().is_success() {
+        let status = res.status().as_u16();
+        let body = res.text().await.unwrap_or_default();
+        return Err(format!("Service account token exchange failed ({status}): {body}"));
+    }
+
+    let token_json: Value = res
+        .json()
+        .await
+        .map_err(|e| format!("Failed parsing service account token response: {e}"))?;
+
+    let access_token = token_json
+        .get("access_token")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Google token response omitted access_token.".to_string())?
+        .to_string();
+    let expires_in = token_json
+        .get("expires_in")
+        .and_then(Value::as_u64)
+        .unwrap_or(3600);
+
+    sa.access_token = Some(access_token.clone());
+    sa.expires_at = now_epoch_secs().saturating_add(expires_in);
+    storage::save_service_account(sa)?;
+
+    Ok(access_token)
+}
+
+pub async fn connect_service_account_json(json_str: &str) -> Result<ServiceAccountStatus, String> {
+    let parsed: Value = serde_json::from_str(json_str.trim())
+        .map_err(|e| format!("Invalid JSON in service account key: {e}"))?;
+
+    let kind = parsed.get("type").and_then(Value::as_str).unwrap_or("");
+    if kind != "service_account" {
+        return Err(
+            "JSON key must have \"type\": \"service_account\" from Google Cloud IAM.".to_string(),
+        );
+    }
+
+    let client_email = parsed
+        .get("client_email")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Service account JSON is missing client_email.".to_string())?
+        .to_string();
+    let private_key_pem = parsed
+        .get("private_key")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Service account JSON is missing private_key.".to_string())?
+        .to_string();
+    let token_uri = parsed
+        .get("token_uri")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(GOOGLE_TOKEN_ENDPOINT)
+        .to_string();
+    let project_id = parsed
+        .get("project_id")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let mut sa = StoredServiceAccount {
+        client_email: client_email.clone(),
+        private_key_pem,
+        token_uri: token_uri.clone(),
+        project_id: project_id.clone(),
+        access_token: None,
+        expires_at: 0,
+    };
+
+    // Validate RSA key and exchange a live token immediately
+    mint_service_account_token(&mut sa).await?;
+
+    Ok(ServiceAccountStatus {
+        client_email,
+        project_id,
+        token_uri,
+    })
+}
+
+pub async fn get_valid_service_account_token() -> Result<String, String> {
+    let mut sa = storage::load_service_account().ok_or_else(|| {
+        "No Google Service Account key connected. Import a service account JSON in Settings first."
+            .to_string()
+    })?;
+
+    let now = now_epoch_secs();
+    if let Some(token) = sa.access_token.as_ref() {
+        if !token.is_empty() && sa.expires_at > now.saturating_add(60) {
+            return Ok(token.clone());
+        }
+    }
+
+    mint_service_account_token(&mut sa).await
+}
+
+pub async fn check_credential_health(
+    auth_mode: &str,
+    gcp_project_id: &str,
+) -> Result<CredentialHealthInfo, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTPS client: {e}"))?;
+
+    let probe_url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1";
+
+    match auth_mode {
+        "oauth" => {
+            let token = get_valid_access_token().await?;
+            let creds = storage::load_oauth_credentials();
+            let mut req = client.get(probe_url).bearer_auth(&token);
+            let trimmed_proj = gcp_project_id.trim();
+            if !trimmed_proj.is_empty() {
+                req = req.header("x-goog-user-project", trimmed_proj);
+            }
+            let res = req
+                .send()
+                .await
+                .map_err(|e| format!("Failed probing Gemini API with OAuth token: {e}"))?;
+            let status = res.status();
+            let account_label = creds.as_ref().map(|c| c.profile.email.clone());
+            let expires_at = creds.as_ref().map(|c| c.expires_at);
+            if status.is_success() {
+                Ok(CredentialHealthInfo {
+                    ok: true,
+                    auth_mode: auth_mode.to_string(),
+                    summary: "OAuth 2.0 token active and authorized for Gemini API.".to_string(),
+                    expires_at,
+                    scope: Some(OAUTH_SCOPES.to_string()),
+                    account_label,
+                })
+            } else {
+                let body = res.text().await.unwrap_or_default();
+                Ok(CredentialHealthInfo {
+                    ok: false,
+                    auth_mode: auth_mode.to_string(),
+                    summary: format!("Gemini API returned HTTP {} ({})", status.as_u16(), body.chars().take(180).collect::<String>()),
+                    expires_at,
+                    scope: Some(OAUTH_SCOPES.to_string()),
+                    account_label,
+                })
+            }
+        }
+        "serviceAccount" => {
+            let token = get_valid_service_account_token().await?;
+            let sa = storage::load_service_account();
+            let mut req = client.get(probe_url).bearer_auth(&token);
+            let effective_proj = if !gcp_project_id.trim().is_empty() {
+                Some(gcp_project_id.trim().to_string())
+            } else {
+                sa.as_ref().and_then(|s| s.project_id.clone())
+            };
+            if let Some(proj) = effective_proj {
+                req = req.header("x-goog-user-project", proj);
+            }
+            let res = req
+                .send()
+                .await
+                .map_err(|e| format!("Failed probing Gemini API with service account: {e}"))?;
+            let status = res.status();
+            let account_label = sa.as_ref().map(|s| s.client_email.clone());
+            let expires_at = sa.as_ref().map(|s| s.expires_at);
+            if status.is_success() {
+                Ok(CredentialHealthInfo {
+                    ok: true,
+                    auth_mode: auth_mode.to_string(),
+                    summary: "Service Account JWT token active and authorized for Gemini API.".to_string(),
+                    expires_at,
+                    scope: Some("generative-language cloud-platform".to_string()),
+                    account_label,
+                })
+            } else {
+                let body = res.text().await.unwrap_or_default();
+                Ok(CredentialHealthInfo {
+                    ok: false,
+                    auth_mode: auth_mode.to_string(),
+                    summary: format!("Gemini API returned HTTP {} ({})", status.as_u16(), body.chars().take(180).collect::<String>()),
+                    expires_at,
+                    scope: Some("generative-language cloud-platform".to_string()),
+                    account_label,
+                })
+            }
+        }
+        _ => {
+            let key = storage::read_api_key()?;
+            let res = client
+                .get(probe_url)
+                .header("x-goog-api-key", &key)
+                .send()
+                .await
+                .map_err(|e| format!("Failed probing Gemini API with API key: {e}"))?;
+            let status = res.status();
+            if status.is_success() {
+                Ok(CredentialHealthInfo {
+                    ok: true,
+                    auth_mode: "apiKey".to_string(),
+                    summary: "Personal Gemini API key verified against Gemini API.".to_string(),
+                    expires_at: None,
+                    scope: Some("generativelanguage.googleapis.com".to_string()),
+                    account_label: None,
+                })
+            } else {
+                let body = res.text().await.unwrap_or_default();
+                Ok(CredentialHealthInfo {
+                    ok: false,
+                    auth_mode: "apiKey".to_string(),
+                    summary: format!("Gemini API rejected API key (HTTP {}): {}", status.as_u16(), body.chars().take(180).collect::<String>()),
+                    expires_at: None,
+                    scope: None,
+                    account_label: None,
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_pkcs8_pem_rejects_empty() {
+        assert!(decode_pkcs8_pem("-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----").is_err());
+    }
 }

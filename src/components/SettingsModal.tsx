@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowDownToLine,
   Check,
   ExternalLink,
   Eye,
   EyeOff,
+  FileKey2,
   KeyRound,
   Keyboard,
   LogOut,
@@ -13,6 +15,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Trash2,
+  Upload,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -23,25 +26,39 @@ import {
 } from '../lib/updater';
 import {
   GEMINI_MODELS,
+  type ApiKeyEntry,
   type AppPreferences,
+  type CredentialHealthInfo,
   type GeminiModelId,
   type OAuthProfile,
+  type QuotaUsageSnapshot,
+  type ServiceAccountStatus,
+  type ThemeMode,
   type WorkbenchAuthMode,
 } from '../types';
+import { listApiKeys } from '../lib/tauri';
 
 interface SettingsModalProps {
   open: boolean;
   hasApiKey: boolean;
+  apiKeys: ApiKeyEntry[];
   oauthProfile: OAuthProfile | null;
+  serviceAccount: ServiceAccountStatus | null;
+  quotaUsage: QuotaUsageSnapshot;
   isDesktop: boolean;
   preferences: AppPreferences;
   shortcutError?: string | null;
   updaterState: UpdaterState;
   onClose: () => void;
-  onSaveApiKey: (key: string) => Promise<void>;
-  onClearApiKey: () => Promise<void>;
+  onSaveApiKey: (id: string, name: string, key: string) => Promise<void>;
+  onDeleteApiKey: (id: string) => Promise<void>;
+  onGetApiKey: (id: string) => Promise<string>;
+  onClearApiKey?: () => Promise<void>;
   onStartGoogleOAuth: (clientId: string, clientSecret?: string) => Promise<OAuthProfile>;
   onLogoutGoogleOAuth: () => Promise<void>;
+  onConnectServiceAccount: (jsonContent: string) => Promise<ServiceAccountStatus>;
+  onDisconnectServiceAccount: () => Promise<void>;
+  onCheckCredentialHealth: () => Promise<CredentialHealthInfo>;
   onClearEmbeddedSessions: () => Promise<void>;
   onSavePreferences: (prefs: AppPreferences) => Promise<void>;
   onCheckForUpdates: () => void;
@@ -94,16 +111,24 @@ const GoogleMark: React.FC = () => (
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
-  hasApiKey,
+  hasApiKey: _hasApiKey,
+  apiKeys,
   oauthProfile,
+  serviceAccount,
+  quotaUsage,
   isDesktop,
   preferences,
   shortcutError,
   onClose,
   onSaveApiKey,
-  onClearApiKey,
+  onDeleteApiKey,
+  onGetApiKey,
+  onClearApiKey: _onClearApiKey,
   onStartGoogleOAuth,
   onLogoutGoogleOAuth,
+  onConnectServiceAccount,
+  onDisconnectServiceAccount,
+  onCheckCredentialHealth,
   onClearEmbeddedSessions,
   onSavePreferences,
   updaterState,
@@ -115,18 +140,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [clearingWebSessions, setClearingWebSessions] = useState(false);
   const [webSessionStatus, setWebSessionStatus] = useState<string | null>(null);
 
-  // OAuth PKCE state
+  // OAuth PKCE & Service Account state
+  const [oauthTab, setOauthTab] = useState<'pkce' | 'serviceAccount'>('pkce');
   const [clientSecretInput, setClientSecretInput] = useState('');
   const [oauthRunning, setOauthRunning] = useState(false);
   const [oauthStatus, setOauthStatus] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
+  const [serviceAccountJsonInput, setServiceAccountJsonInput] = useState('');
+  const [saRunning, setSaRunning] = useState(false);
+  const [checkingHealth, setCheckingHealth] = useState(false);
+  const [healthInfo, setHealthInfo] = useState<CredentialHealthInfo | null>(null);
 
   // API Key state
   const [apiKeyInput, setApiKeyInput] = useState('');
+  const [apiKeyNameInput, setApiKeyNameInput] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
   const [keyStatus, setKeyStatus] = useState<string | null>(null);
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [editingKeyId, setEditingKeyId] = useState<string | null>(null);
+  const [savedKeys, setSavedKeys] = useState<ApiKeyEntry[]>([]);
+
+  // Load saved keys on open
+  useEffect(() => {
+    if (open) {
+      setSavedKeys(apiKeys);
+    }
+  }, [open, apiKeys]);
 
   // Preferences state
   const [draftPrefs, setDraftPrefs] = useState<AppPreferences>(preferences);
@@ -141,6 +181,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setKeyError(null);
       setOauthStatus(null);
       setOauthError(null);
+      setHealthInfo(null);
+      setOauthTab(preferences.authMode === 'serviceAccount' ? 'serviceAccount' : 'pkce');
       setRecordingShortcut(false);
     }
   }, [open, preferences]);
@@ -179,20 +221,97 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleConnectServiceAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!serviceAccountJsonInput.trim()) return;
+    setSaRunning(true);
+    setOauthError(null);
+    setOauthStatus(null);
+    try {
+      const status = await onConnectServiceAccount(serviceAccountJsonInput);
+      setServiceAccountJsonInput('');
+      setDraftPrefs((prev) => ({
+        ...prev,
+        authMode: 'serviceAccount',
+        gcpProjectId: prev.gcpProjectId.trim() || status.projectId || '',
+      }));
+      setOauthStatus(`Connected service account ${status.clientEmail}.`);
+    } catch (err) {
+      setOauthError(err instanceof Error ? err.message : 'Service account verification failed.');
+    } finally {
+      setSaRunning(false);
+    }
+  };
+
+  const handleDisconnectServiceAccount = async () => {
+    setSaRunning(true);
+    setOauthError(null);
+    setOauthStatus(null);
+    try {
+      await onDisconnectServiceAccount();
+      setDraftPrefs((prev) => ({
+        ...prev,
+        authMode: prev.authMode === 'serviceAccount' ? 'apiKey' : prev.authMode,
+      }));
+      setOauthStatus('Removed service account credentials.');
+    } catch (err) {
+      setOauthError(err instanceof Error ? err.message : 'Failed to disconnect service account.');
+    } finally {
+      setSaRunning(false);
+    }
+  };
+
+  const handleUploadServiceAccountFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setServiceAccountJsonInput(reader.result);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleCheckHealth = async () => {
+    setCheckingHealth(true);
+    try {
+      const info = await onCheckCredentialHealth();
+      setHealthInfo(info);
+    } catch (err) {
+      setHealthInfo({
+        ok: false,
+        authMode: draftPrefs.authMode,
+        summary: err instanceof Error ? err.message : 'Credential check failed.',
+      });
+    } finally {
+      setCheckingHealth(false);
+    }
+  };
+
   const handleSaveKey = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!apiKeyInput.trim()) {
       setKeyError('Enter your personal Gemini API key.');
       return;
     }
+    if (!apiKeyNameInput.trim()) {
+      setKeyError('Enter a name for this API key.');
+      return;
+    }
     setSavingKey(true);
     setKeyError(null);
     setKeyStatus(null);
     try {
-      await onSaveApiKey(apiKeyInput.trim());
+      const id = editingKeyId ?? `key-${Date.now()}`;
+      await onSaveApiKey(id, apiKeyNameInput.trim(), apiKeyInput.trim());
       setApiKeyInput('');
+      setApiKeyNameInput('');
+      setEditingKeyId(null);
+      setSavedKeys(await listApiKeys());
       setDraftPrefs((prev) => ({ ...prev, authMode: 'apiKey' }));
-      setKeyStatus('Saved securely to Windows Credential Manager.');
+      setKeyStatus(editingKeyId ? 'Updated API key.' : 'Saved API key to Credential Manager.');
     } catch (err) {
       setKeyError(err instanceof Error ? err.message : 'Failed to store API key.');
     } finally {
@@ -200,18 +319,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleClearKey = async () => {
+  const handleEditKey = async (key: ApiKeyEntry) => {
+    try {
+      const fullKey = await onGetApiKey(key.id);
+      setApiKeyInput(fullKey);
+      setApiKeyNameInput(key.name);
+      setEditingKeyId(key.id);
+      setKeyStatus(`Editing "${key.name}" — modify and save to update.`);
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : 'Failed to load API key.');
+    }
+  };
+
+  const handleDeleteKey = async (id: string) => {
     setSavingKey(true);
     setKeyError(null);
     setKeyStatus(null);
     try {
-      await onClearApiKey();
-      setKeyStatus('Removed API key from Windows Credential Manager.');
+      await onDeleteApiKey(id);
+      setSavedKeys(await listApiKeys());
+      setKeyStatus('Removed API key from Credential Manager.');
     } catch (err) {
       setKeyError(err instanceof Error ? err.message : 'Failed to remove API key.');
     } finally {
       setSavingKey(false);
     }
+  };
+
+  const handleNewKey = () => {
+    setApiKeyInput('');
+    setApiKeyNameInput('');
+    setEditingKeyId(null);
+    setKeyStatus(null);
+    setKeyError(null);
   };
 
   const handleApplyPreferences = async () => {
@@ -319,12 +459,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <div className="border-t border-[#232834]" />
 
-          {/* Google OAuth 2.0 (PKCE) Section */}
+          {/* Google OAuth 2.0 (PKCE), Service Account & Quota Section */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-white">
                 <UserCheck className="w-3.5 h-3.5 text-[#4F8BFF]" />
-                <span>Google OAuth 2.0 (API Workbench)</span>
+                <span>Google OAuth &amp; Service Account (API Workbench)</span>
               </div>
 
               <select
@@ -340,108 +480,211 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 <option value="apiKey">Use API Key</option>
                 <option value="oauth">Use Google OAuth Token</option>
+                <option value="serviceAccount">Use Service Account</option>
               </select>
             </div>
 
             <div className="rounded-lg border border-[#232834] bg-[#0B0D11] p-3.5 space-y-3">
-              <p className="text-xs text-[#9CA3AF] leading-relaxed">
-                Optional for <span className="text-[#F3F4F6] font-medium">API Workbench</span> mode
-                if you use your own Google Cloud Desktop OAuth client. For Pro consumer quota without
-                Cloud setup, use the <span className="text-[#F3F4F6] font-medium">AI Studio</span>{' '}
-                and <span className="text-[#F3F4F6] font-medium">Gemini Pro</span> tabs directly.
-              </p>
-
-              {oauthProfile ? (
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-[#232834] bg-[#12151B] p-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {oauthProfile.picture ? (
-                      <img
-                        src={oauthProfile.picture}
-                        alt={oauthProfile.name || oauthProfile.email}
-                        className="w-8 h-8 rounded-full border border-[#232834] shrink-0"
-                      />
-                    ) : (
-                      <div className="w-8 h-8 rounded-full bg-[#181C24] border border-[#232834] flex items-center justify-center text-xs font-semibold text-[#4F8BFF] shrink-0">
-                        {oauthProfile.email.slice(0, 1).toUpperCase()}
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-white truncate">
-                        {oauthProfile.name || oauthProfile.email}
-                      </div>
-                      <div className="text-[11px] font-mono text-[#9CA3AF] truncate">
-                        {oauthProfile.email}
-                      </div>
-                    </div>
-                  </div>
-
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-md border border-[#232834] bg-[#12151B] p-0.5">
                   <button
                     type="button"
-                    disabled={oauthRunning}
-                    onClick={() => void handleLogoutOAuth()}
-                    className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#232834] bg-[#181C24] text-xs text-[#9CA3AF] hover:text-[#DC2626] shrink-0 cursor-pointer"
+                    onClick={() => setOauthTab('pkce')}
+                    className={`h-7 px-2.5 rounded text-[11px] font-medium cursor-pointer ${
+                      oauthTab === 'pkce'
+                        ? 'bg-[#181C24] text-white'
+                        : 'text-[#9CA3AF] hover:text-white'
+                    }`}
                   >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Sign Out</span>
+                    OAuth 2.0 (PKCE)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOauthTab('serviceAccount')}
+                    className={`h-7 px-2.5 rounded text-[11px] font-medium cursor-pointer inline-flex items-center gap-1.5 ${
+                      oauthTab === 'serviceAccount'
+                        ? 'bg-[#181C24] text-white'
+                        : 'text-[#9CA3AF] hover:text-white'
+                    }`}
+                  >
+                    <FileKey2 className="w-3 h-3" />
+                    <span>Service Account JSON</span>
                   </button>
                 </div>
+
+                <span className="text-[11px] font-mono text-[#6B7280]">
+                  Active: {draftPrefs.authMode}
+                </span>
+              </div>
+
+              {oauthTab === 'pkce' ? (
+                <>
+                  <p className="text-xs text-[#9CA3AF] leading-relaxed">
+                    Optional for <span className="text-[#F3F4F6] font-medium">API Workbench</span> mode
+                    if you use your own Google Cloud Desktop OAuth client. For Pro consumer quota without
+                    Cloud setup, use the <span className="text-[#F3F4F6] font-medium">AI Studio</span>{' '}
+                    and <span className="text-[#F3F4F6] font-medium">Gemini Pro</span> tabs directly.
+                  </p>
+
+                  {oauthProfile ? (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-[#232834] bg-[#12151B] p-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {oauthProfile.picture ? (
+                          <img
+                            src={oauthProfile.picture}
+                            alt={oauthProfile.name || oauthProfile.email}
+                            className="w-8 h-8 rounded-full border border-[#232834] shrink-0"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-full bg-[#181C24] border border-[#232834] flex items-center justify-center text-xs font-semibold text-[#4F8BFF] shrink-0">
+                            {oauthProfile.email.slice(0, 1).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {oauthProfile.name || oauthProfile.email}
+                          </div>
+                          <div className="text-[11px] font-mono text-[#9CA3AF] truncate">
+                            {oauthProfile.email}
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={oauthRunning}
+                        onClick={() => void handleLogoutOAuth()}
+                        className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#232834] bg-[#181C24] text-xs text-[#9CA3AF] hover:text-[#DC2626] shrink-0 cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Sign Out</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleStartOAuth} className="space-y-2.5">
+                      <div className="space-y-1">
+                        <label className="block text-[11px] text-[#9CA3AF]">
+                          Google Desktop OAuth Client ID
+                        </label>
+                        <input
+                          type="text"
+                          value={draftPrefs.oauthClientId}
+                          onChange={(e) =>
+                            setDraftPrefs((prev) => ({ ...prev, oauthClientId: e.target.value }))
+                          }
+                          placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                          className="w-full h-8 px-2.5 rounded-md bg-[#12151B] border border-[#232834] font-mono text-xs text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label className="block text-[11px] text-[#9CA3AF]">
+                            Client Secret (optional)
+                          </label>
+                          <input
+                            type="password"
+                            value={clientSecretInput}
+                            onChange={(e) => setClientSecretInput(e.target.value)}
+                            placeholder="Optional for Desktop clients"
+                            className="w-full h-8 px-2.5 rounded-md bg-[#12151B] border border-[#232834] font-mono text-xs text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11px] text-[#9CA3AF]">
+                            GCP Project ID (optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={draftPrefs.gcpProjectId}
+                            onChange={(e) =>
+                              setDraftPrefs((prev) => ({ ...prev, gcpProjectId: e.target.value }))
+                            }
+                            placeholder="x-goog-user-project"
+                            className="w-full h-8 px-2.5 rounded-md bg-[#12151B] border border-[#232834] font-mono text-xs text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={oauthRunning || !draftPrefs.oauthClientId.trim()}
+                        className="h-9 px-4 inline-flex items-center gap-2.5 rounded-lg bg-white hover:bg-[#F3F4F6] disabled:opacity-50 text-xs font-semibold text-[#1F2937] transition-colors cursor-pointer"
+                      >
+                        <GoogleMark />
+                        <span>
+                          {oauthRunning ? 'Waiting for browser sign-in...' : 'Sign in with Google OAuth'}
+                        </span>
+                      </button>
+                    </form>
+                  )}
+                </>
               ) : (
-                <form onSubmit={handleStartOAuth} className="space-y-2.5">
-                  <div className="space-y-1">
-                    <label className="block text-[11px] text-[#9CA3AF]">
-                      Google Desktop OAuth Client ID
-                    </label>
-                    <input
-                      type="text"
-                      value={draftPrefs.oauthClientId}
-                      onChange={(e) =>
-                        setDraftPrefs((prev) => ({ ...prev, oauthClientId: e.target.value }))
-                      }
-                      placeholder="1234567890-xxxx.apps.googleusercontent.com"
-                      className="w-full h-8 px-2.5 rounded-md bg-[#12151B] border border-[#232834] font-mono text-xs text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
-                    />
-                  </div>
+                <div className="space-y-2.5">
+                  <p className="text-xs text-[#9CA3AF] leading-relaxed">
+                    Sign RS256 OAuth assertions locally using a Google Cloud Service Account JSON key
+                    stored in Windows Credential Manager.
+                  </p>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label className="block text-[11px] text-[#9CA3AF]">
-                        Client Secret (optional)
-                      </label>
-                      <input
-                        type="password"
-                        value={clientSecretInput}
-                        onChange={(e) => setClientSecretInput(e.target.value)}
-                        placeholder="Optional for Desktop clients"
-                        className="w-full h-8 px-2.5 rounded-md bg-[#12151B] border border-[#232834] font-mono text-xs text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
-                      />
+                  {serviceAccount ? (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-[#232834] bg-[#12151B] p-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-xs font-semibold text-white truncate">
+                          {serviceAccount.clientEmail}
+                        </div>
+                        <div className="text-[11px] font-mono text-[#9CA3AF] truncate">
+                          {serviceAccount.projectId
+                            ? `Project: ${serviceAccount.projectId}`
+                            : serviceAccount.tokenUri}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={saRunning}
+                        onClick={() => void handleDisconnectServiceAccount()}
+                        className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#232834] bg-[#181C24] text-xs text-[#9CA3AF] hover:text-[#DC2626] shrink-0 cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Remove</span>
+                      </button>
                     </div>
-                    <div className="space-y-1">
-                      <label className="block text-[11px] text-[#9CA3AF]">
-                        GCP Project ID (optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={draftPrefs.gcpProjectId}
-                        onChange={(e) =>
-                          setDraftPrefs((prev) => ({ ...prev, gcpProjectId: e.target.value }))
-                        }
-                        placeholder="x-goog-user-project"
-                        className="w-full h-8 px-2.5 rounded-md bg-[#12151B] border border-[#232834] font-mono text-xs text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
+                  ) : (
+                    <form onSubmit={handleConnectServiceAccount} className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] text-[#9CA3AF]">
+                          Service Account JSON Key
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[11px] text-[#4F8BFF] hover:text-[#6BA0FF] cursor-pointer">
+                          <Upload className="w-3 h-3" />
+                          <span>Load .json file</span>
+                          <input
+                            type="file"
+                            accept=".json,application/json"
+                            onChange={handleUploadServiceAccountFile}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={serviceAccountJsonInput}
+                        onChange={(e) => setServiceAccountJsonInput(e.target.value)}
+                        placeholder='{"type": "service_account", "project_id": "...", "client_email": "...", "private_key": "-----BEGIN PRIVATE KEY-----..."}'
+                        className="w-full p-2.5 rounded-md bg-[#12151B] border border-[#232834] font-mono text-[11px] text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF] resize-y"
                       />
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={oauthRunning || !draftPrefs.oauthClientId.trim()}
-                    className="h-9 px-4 inline-flex items-center gap-2.5 rounded-lg bg-white hover:bg-[#F3F4F6] disabled:opacity-50 text-xs font-semibold text-[#1F2937] transition-colors cursor-pointer"
-                  >
-                    <GoogleMark />
-                    <span>
-                      {oauthRunning ? 'Waiting for browser sign-in...' : 'Sign in with Google OAuth'}
-                    </span>
-                  </button>
-                </form>
+                      <button
+                        type="submit"
+                        disabled={saRunning || !isDesktop || !serviceAccountJsonInput.trim()}
+                        className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg bg-[#4F8BFF] hover:bg-[#6BA0FF] disabled:opacity-45 text-xs font-medium text-white cursor-pointer"
+                      >
+                        <FileKey2 className="w-3.5 h-3.5" />
+                        <span>
+                          {saRunning ? 'Verifying JWT & Token...' : 'Verify & Save Service Account'}
+                        </span>
+                      </button>
+                    </form>
+                  )}
+                </div>
               )}
 
               {oauthStatus && (
@@ -456,76 +699,214 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span>{oauthError}</span>
                 </div>
               )}
+
+              {/* Quota Usage & Credential Health */}
+              <div className="pt-2.5 border-t border-[#232834] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-white">
+                    <Activity className="w-3.5 h-3.5 text-[#4F8BFF]" />
+                    <span>API Quota &amp; Credential Status</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={checkingHealth || !isDesktop}
+                    onClick={() => void handleCheckHealth()}
+                    className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#232834] bg-[#12151B] hover:border-[#4F8BFF] disabled:opacity-45 text-[11px] text-[#E5E7EB] cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${checkingHealth ? 'animate-spin' : ''}`} />
+                    <span>{checkingHealth ? 'Checking...' : 'Verify Credential'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
+                  <div className="rounded bg-[#12151B] border border-[#232834] px-2.5 py-1.5">
+                    <div className="text-[10px] text-[#6B7280] uppercase">RPM (60s)</div>
+                    <div className="text-xs font-semibold text-white">
+                      {quotaUsage.requestsLastMinute} req
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#12151B] border border-[#232834] px-2.5 py-1.5">
+                    <div className="text-[10px] text-[#6B7280] uppercase">TPM (60s)</div>
+                    <div className="text-xs font-semibold text-white">
+                      {quotaUsage.tokensLastMinute.toLocaleString()} tok
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#12151B] border border-[#232834] px-2.5 py-1.5">
+                    <div className="text-[10px] text-[#6B7280] uppercase">Session Tokens</div>
+                    <div className="text-xs font-semibold text-white">
+                      {(
+                        quotaUsage.sessionPromptTokens +
+                        quotaUsage.sessionOutputTokens +
+                        quotaUsage.sessionThoughtTokens
+                      ).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#12151B] border border-[#232834] px-2.5 py-1.5">
+                    <div className="text-[10px] text-[#6B7280] uppercase">429 Rate Limits</div>
+                    <div
+                      className={`text-xs font-semibold ${
+                        quotaUsage.rateLimitedCount > 0 ? 'text-[#FBBF24]' : 'text-[#16A34A]'
+                      }`}
+                    >
+                      {quotaUsage.rateLimitedCount}
+                    </div>
+                  </div>
+                </div>
+
+                {quotaUsage.totalRequests > 0 && (
+                  <div className="text-[10.5px] font-mono text-[#6B7280] tabular-nums">
+                    Prompt: {quotaUsage.sessionPromptTokens.toLocaleString()} · Output:{' '}
+                    {quotaUsage.sessionOutputTokens.toLocaleString()} · Thought:{' '}
+                    {quotaUsage.sessionThoughtTokens.toLocaleString()} · Total requests:{' '}
+                    {quotaUsage.totalRequests}
+                  </div>
+                )}
+
+                {healthInfo && (
+                  <div
+                    className={`rounded-md border px-2.5 py-2 text-[11px] space-y-0.5 ${
+                      healthInfo.ok
+                        ? 'border-[#16A34A]/40 bg-[#16A34A]/10 text-[#BBF7D0]'
+                        : 'border-[#DC2626]/40 bg-[#DC2626]/10 text-[#FCA5A5]'
+                    }`}
+                  >
+                    <div className="font-semibold">{healthInfo.summary}</div>
+                    {healthInfo.accountLabel && (
+                      <div className="font-mono text-[10.5px]">Account: {healthInfo.accountLabel}</div>
+                    )}
+                    {healthInfo.expiresAt && (
+                      <div className="font-mono text-[10.5px]">
+                        Token expires: {new Date(healthInfo.expiresAt * 1000).toLocaleTimeString()}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 
           <div className="border-t border-[#232834]" />
 
-          {/* Personal Gemini API Key */}
+          {/* Personal Gemini API Keys */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between text-xs">
               <div className="flex items-center gap-2 font-semibold text-white">
                 <KeyRound className="w-3.5 h-3.5 text-[#4F8BFF]" />
-                <span>Personal Gemini API Key</span>
-              </div>
-              <span className={`font-mono text-[11px] ${hasApiKey ? 'text-[#16A34A]' : 'text-[#6B7280]'}`}>
-                {hasApiKey ? 'Stored in Credential Manager' : 'Not configured'}
-              </span>
-            </div>
-
-            <form onSubmit={handleSaveKey} className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <input
-                  type={showKey ? 'text' : 'password'}
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder={
-                    hasApiKey ? 'Enter new key to replace saved key...' : 'Paste AIza... Gemini API key'
-                  }
-                  className="w-full h-9 pl-3 pr-9 rounded-lg bg-[#0B0D11] border border-[#232834] text-xs font-mono text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowKey((s) => !s)}
-                  aria-label={showKey ? 'Hide key' : 'Show key'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-white cursor-pointer"
-                >
-                  {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                </button>
+                <span>Personal Gemini API Keys</span>
               </div>
               <button
-                type="submit"
-                disabled={savingKey || !isDesktop}
-                className="h-9 px-3.5 rounded-lg bg-[#4F8BFF] hover:bg-[#6BA0FF] disabled:opacity-45 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                type="button"
+                onClick={handleNewKey}
+                className="h-7 px-2 inline-flex items-center gap-1.5 rounded-md bg-[#4F8BFF] hover:bg-[#6BA0FF] text-[11px] font-medium text-white transition-colors whitespace-nowrap cursor-pointer"
               >
-                Save Key
+                <span>+ Add Key</span>
               </button>
-              {hasApiKey && (
-                <button
-                  type="button"
-                  onClick={() => void handleClearKey()}
-                  disabled={savingKey}
-                  title="Remove saved API key"
-                  aria-label="Remove saved API key"
-                  className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-[#232834] bg-[#181C24] text-[#9CA3AF] hover:text-[#DC2626] transition-colors shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </form>
+            </div>
 
-            {keyStatus && (
-              <div className="flex items-center gap-1.5 text-xs text-[#16A34A]">
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>{keyStatus}</span>
+            {savedKeys.length > 0 && (
+              <div className="space-y-2">
+                {savedKeys.map((key) => (
+                  <div
+                    key={key.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[#232834] bg-[#0B0D11]"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#181C24] border border-[#232834] flex items-center justify-center shrink-0">
+                        <KeyRound className="w-4 h-4 text-[#4F8BFF]" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white truncate">{key.name}</div>
+                        <div className="text-[11px] font-mono text-[#6B7280] truncate">
+                          {key.key.slice(0, 8)}... • {new Date(key.createdAt * 1000).toLocaleDateString()}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleEditKey(key)}
+                        className="h-7 px-2 rounded-md border border-[#232834] bg-[#181C24] hover:border-[#4F8BFF] text-xs text-[#E5E7EB] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteKey(key.id)}
+                        disabled={savingKey}
+                        title="Delete API key"
+                        className="h-7 px-2 rounded-md border border-[#232834] bg-[#181C24] text-[#9CA3AF] hover:text-[#DC2626] hover:border-[#DC2626] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
-            {keyError && (
-              <div className="flex items-center gap-1.5 text-xs text-[#DC2626]">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>{keyError}</span>
-              </div>
-            )}
+
+            <div className="rounded-lg border border-dashed border-[#232834] bg-[#0B0D11] p-3 space-y-2">
+              <form onSubmit={handleSaveKey} className="space-y-2">
+                <div>
+                  <label className="block text-[11px] text-[#9CA3AF] mb-1">Key Name</label>
+                  <input
+                    type="text"
+                    value={apiKeyNameInput}
+                    onChange={(e) => setApiKeyNameInput(e.target.value)}
+                    placeholder="e.g. Personal, Work, Testing..."
+                    className="w-full h-8 px-2.5 rounded-md bg-[#12151B] border border-[#232834] text-xs text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
+                  />
+                </div>
+                <div className="relative">
+                  <label className="block text-[11px] text-[#9CA3AF] mb-1">API Key</label>
+                  <input
+                    type={showKey ? 'text' : 'password'}
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder={editingKeyId ? 'Leave blank to keep current key...' : 'Paste AIza... Gemini API key'}
+                    className="w-full h-8 pl-3 pr-9 rounded-md bg-[#12151B] border border-[#232834] text-xs font-mono text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((s) => !s)}
+                    aria-label={showKey ? 'Hide key' : 'Show key'}
+                    className="absolute right-2.5 top-[35px] -translate-y-1/2 text-[#6B7280] hover:text-white cursor-pointer"
+                  >
+                    {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingKey || !isDesktop || (!apiKeyInput.trim() && !editingKeyId)}
+                    className="h-8 px-3 rounded-lg bg-[#4F8BFF] hover:bg-[#6BA0FF] disabled:opacity-45 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {editingKeyId ? 'Update Key' : 'Save Key'}
+                  </button>
+                  {editingKeyId && (
+                    <button
+                      type="button"
+                      onClick={handleNewKey}
+                      disabled={savingKey}
+                      className="h-8 px-3 rounded-lg border border-[#232834] bg-[#181C24] text-xs text-[#9CA3AF] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </form>
+              {keyStatus && (
+                <div className="flex items-center gap-1.5 text-xs text-[#16A34A]">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>{keyStatus}</span>
+                </div>
+              )}
+              {keyError && (
+                <div className="flex items-center gap-1.5 text-xs text-[#DC2626]">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{keyError}</span>
+                </div>
+              )}
+            </div>
           </section>
 
           <div className="border-t border-[#232834]" />
@@ -635,6 +1016,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="w-4 h-4 accent-[#4F8BFF] cursor-pointer"
               />
             </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <div>
+                <div className="text-xs font-medium text-white">Auto-name Sessions from First Prompt</div>
+                <div className="text-[11px] text-[#6B7280]">
+                  Automatically title new untitled sessions and show a toast confirmation
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draftPrefs.autoNameSessions}
+                onChange={(e) =>
+                  setDraftPrefs((prev) => ({ ...prev, autoNameSessions: e.target.checked }))
+                }
+                className="w-4 h-4 accent-[#4F8BFF] cursor-pointer"
+              />
+            </label>
+
+            <div className="pt-1 flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-medium text-white">Appearance Theme</div>
+                <div className="text-[11px] text-[#6B7280]">
+                  Follow OS preference via prefers-color-scheme or force Dark / Light mode
+                </div>
+              </div>
+              <select
+                aria-label="Appearance Theme"
+                value={draftPrefs.theme}
+                onChange={(e) =>
+                  setDraftPrefs((prev) => ({
+                    ...prev,
+                    theme: e.target.value as ThemeMode,
+                  }))
+                }
+                className="h-8 px-2.5 rounded-lg bg-[#0B0D11] border border-[#232834] text-xs text-white focus:outline-none focus:border-[#4F8BFF]"
+              >
+                <option value="system">System (Auto)</option>
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+              </select>
+            </div>
 
             <div className="pt-1 flex items-center justify-between gap-4">
               <div className="text-xs font-medium text-white">Default Model</div>

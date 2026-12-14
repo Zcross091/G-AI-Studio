@@ -15,14 +15,16 @@ use tauri::{
     WebviewUrl, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::gemini::{PendingToolApprovals, SharedStreamHandle, ToolApprovalDecision};
+use crate::gemini::{PendingToolApprovals, SharedQuotaTracker, SharedStreamHandle, ToolApprovalDecision};
 use crate::mcp::SharedRobloxRelay;
 use crate::models::{
-    AppBootstrapState, AppPreferences, BridgeTemplate, GeminiStreamRequest, McpServerConfig,
-    McpTestResult, OAuthProfile, Session,
+    ApiKeyEntry, AppBootstrapState, AppPreferences, BridgeExportResult, BridgeFile, BridgeTemplate,
+    BridgeValidationResult, CredentialHealthInfo, GeminiStreamRequest, McpServerConfig,
+    McpTestResult, OAuthProfile, QuotaUsageSnapshot, ServiceAccountStatus, Session,
 };
 
 struct AppState {
@@ -32,6 +34,7 @@ struct AppState {
     active_stream: SharedStreamHandle,
     pending_approvals: PendingToolApprovals,
     roblox_relay: SharedRobloxRelay,
+    quota_tracker: SharedQuotaTracker,
 }
 
 fn toggle_main_window(app: &AppHandle) {
@@ -138,10 +141,18 @@ fn get_bootstrap_state(app: AppHandle, state: State<'_, AppState>) -> AppBootstr
     let sessions = storage::load_sessions(&app);
     let has_api_key = storage::has_api_key();
     let oauth_profile = storage::load_oauth_credentials().map(|c| c.profile);
+    let service_account = storage::load_service_account().map(|sa| ServiceAccountStatus {
+        client_email: sa.client_email,
+        project_id: sa.project_id,
+        token_uri: sa.token_uri,
+    });
+    let quota_usage = gemini::get_quota_snapshot(&state.quota_tracker);
 
     AppBootstrapState {
         has_api_key,
         oauth_profile,
+        service_account,
+        quota_usage,
         preferences,
         sessions,
         mcp_servers,
@@ -152,6 +163,45 @@ fn get_bootstrap_state(app: AppHandle, state: State<'_, AppState>) -> AppBootstr
 #[tauri::command]
 fn save_sessions(app: AppHandle, sessions: Vec<Session>) -> Result<(), String> {
     storage::save_sessions(&app, &sessions)
+}
+
+#[tauri::command]
+async fn export_session(
+    app: AppHandle,
+    session: Session,
+    format: String,
+    target_path: Option<String>,
+) -> Result<Option<String>, String> {
+    let (ext, filter_label, content) = storage::format_session_export(&session, &format)?;
+    let default_name = format!("{}.{}", storage::sanitize_export_filename(&session.title), ext);
+
+    let dest_path = if let Some(explicit) = target_path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        std::path::PathBuf::from(explicit)
+    } else {
+        let app_clone = app.clone();
+        let chosen = tauri::async_runtime::spawn_blocking(move || {
+            app_clone
+                .dialog()
+                .file()
+                .set_file_name(&default_name)
+                .add_filter(filter_label, &[ext])
+                .blocking_save_file()
+        })
+        .await
+        .map_err(|e| format!("Failed waiting for save dialog: {e}"))?;
+
+        let Some(file_path) = chosen else {
+            return Ok(None);
+        };
+        file_path
+            .into_path()
+            .map_err(|e| format!("Selected save path is not a local filesystem path: {e}"))?
+    };
+
+    std::fs::write(&dest_path, content)
+        .map_err(|e| format!("Failed to write exported session to '{}': {e}", dest_path.display()))?;
+
+    Ok(Some(dest_path.to_string_lossy().to_string()))
 }
 
 #[tauri::command]
@@ -193,12 +243,76 @@ fn save_mcp_servers(
     state: State<'_, AppState>,
     servers: Vec<McpServerConfig>,
 ) -> Result<(), String> {
+    // Detect enabled transitions (disabled -> enabled) to auto-discover tools
+    let mut newly_enabled: Vec<McpServerConfig> = Vec::new();
+    if let Ok(guard) = state.mcp_servers.lock() {
+        for srv in &servers {
+            if srv.enabled {
+                let was_enabled = guard.iter().find(|s| s.id == srv.id).map(|s| s.enabled);
+                if was_enabled == Some(false) {
+                    newly_enabled.push(srv.clone());
+                }
+            }
+        }
+    }
+
     storage::save_mcp_servers(&app, &servers)?;
     maybe_spawn_roblox_relay(&servers, &state.roblox_relay);
+
     if let Ok(mut guard) = state.mcp_servers.lock() {
         *guard = servers;
     }
+
+    // Kick off background auto-discovery for servers just enabled
+    for srv in newly_enabled {
+        spawn_auto_discovery(app.clone(), state.inner(), srv);
+    }
+
     Ok(())
+}
+
+/// Background probe that discovers tools and records a latency sample for a server.
+fn spawn_auto_discovery(app: AppHandle, state: &AppState, server: McpServerConfig) {
+    let roblox_relay = Arc::clone(&state.roblox_relay);
+    let mcp_servers = Arc::clone(&state.mcp_servers);
+
+    // Mark as discovering so the UI can show a spinner
+    if let Ok(mut guard) = mcp_servers.lock() {
+        if let Some(target) = guard.iter_mut().find(|s| s.id == server.id) {
+            target.discovering = true;
+        }
+    }
+    let _ = app.emit("mcp:discovery", &server.id);
+
+    tauri::async_runtime::spawn(async move {
+        if server.preset_kind == "roblox" && server.transport == "http" {
+            let port = Url::parse(server.url.trim())
+                .ok()
+                .and_then(|u| u.port_or_known_default())
+                .unwrap_or(44755);
+            let _ = mcp::ensure_roblox_relay(&roblox_relay, port).await;
+        }
+
+        let result = mcp::test_server_connection(&server, &roblox_relay).await;
+
+        if let Ok(mut list) = mcp_servers.lock() {
+            if let Some(target) = list.iter_mut().find(|s| s.id == server.id) {
+                if result.ok {
+                    target.discovered_tools = result.tools.clone();
+                    target.last_status = "connected".to_string();
+                    target.last_error = None;
+                    target.record_latency_sample(true, result.latency_ms);
+                } else {
+                    target.last_status = "error".to_string();
+                    target.last_error = result.error.clone();
+                    target.record_latency_sample(false, result.latency_ms);
+                }
+                target.discovering = false;
+                let _ = storage::save_mcp_servers(&app, &list);
+            }
+        }
+        let _ = app.emit("mcp:discovery", &server.id);
+    });
 }
 
 #[tauri::command]
@@ -223,12 +337,13 @@ async fn test_mcp_server(
                 target.discovered_tools = result.tools.clone();
                 target.last_status = "connected".to_string();
                 target.last_error = None;
-                target.last_latency_ms = Some(result.latency_ms);
+                target.record_latency_sample(true, result.latency_ms);
             } else {
                 target.last_status = "error".to_string();
                 target.last_error = result.error.clone();
-                target.last_latency_ms = Some(result.latency_ms);
+                target.record_latency_sample(false, result.latency_ms);
             }
+            target.discovering = false;
             let _ = storage::save_mcp_servers(&app, &list);
         }
     }
@@ -237,13 +352,42 @@ async fn test_mcp_server(
 }
 
 #[tauri::command]
-fn get_bridge_templates() -> Vec<BridgeTemplate> {
-    bridges::get_bridge_templates()
+fn get_bridge_templates(app: AppHandle) -> Vec<BridgeTemplate> {
+    bridges::get_bridge_templates(&app)
 }
 
 #[tauri::command]
-fn export_bridge_files(preset_kind: String, target_dir: String) -> Result<Vec<String>, String> {
-    bridges::export_bridge_files(&preset_kind, &target_dir)
+fn save_bridge_template_override(
+    app: AppHandle,
+    preset_kind: String,
+    relative_path: String,
+    content: String,
+) -> Result<BridgeTemplate, String> {
+    bridges::save_bridge_template_override(&app, &preset_kind, &relative_path, &content)
+}
+
+#[tauri::command]
+fn reset_bridge_template_override(
+    app: AppHandle,
+    preset_kind: String,
+    relative_path: Option<String>,
+) -> Result<BridgeTemplate, String> {
+    bridges::reset_bridge_template_override(&app, &preset_kind, relative_path.as_deref())
+}
+
+#[tauri::command]
+fn validate_bridge_template(files: Vec<BridgeFile>) -> BridgeValidationResult {
+    bridges::validate_bridge_files(&files)
+}
+
+#[tauri::command]
+fn export_bridge_files(
+    app: AppHandle,
+    preset_kind: String,
+    target_dir: String,
+    open_folder: bool,
+) -> Result<BridgeExportResult, String> {
+    bridges::export_bridge_files(&app, &preset_kind, &target_dir, open_folder)
 }
 
 #[tauri::command]
@@ -254,6 +398,40 @@ async fn fetch_engine_snapshot(state: State<'_, AppState>) -> Result<String, Str
         .map(|s| s.clone())
         .unwrap_or_default();
     mcp::fetch_engine_snapshot(&servers, &state.roblox_relay).await
+}
+
+#[tauri::command]
+async fn rerun_mcp_tool(
+    state: State<'_, AppState>,
+    server_id: String,
+    tool_name: String,
+    arguments: serde_json::Value,
+) -> Result<String, String> {
+    let server = {
+        let guard = state
+            .mcp_servers
+            .lock()
+            .map_err(|_| "MCP server state lock failed.".to_string())?;
+        guard
+            .iter()
+            .find(|s| s.id == server_id)
+            .cloned()
+            .ok_or_else(|| format!("MCP server '{server_id}' was not found."))?
+    };
+
+    if server.tool_policies.get(&tool_name).map(String::as_str) == Some("deny") {
+        return Err(format!("Tool '{tool_name}' is blocked by server policy."));
+    }
+
+    if server.preset_kind == "roblox" && server.transport == "http" {
+        let port = Url::parse(server.url.trim())
+            .ok()
+            .and_then(|u| u.port_or_known_default())
+            .unwrap_or(44755);
+        mcp::ensure_roblox_relay(&state.roblox_relay, port).await?;
+    }
+
+    mcp::call_tool(&server, &state.roblox_relay, &tool_name, arguments).await
 }
 
 #[tauri::command]
@@ -290,6 +468,26 @@ fn clear_api_key() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn list_api_keys(app: AppHandle) -> Result<Vec<ApiKeyEntry>, String> {
+    storage::list_api_keys(&app)
+}
+
+#[tauri::command]
+fn save_api_key_with_id(app: AppHandle, id: String, name: String, api_key: String) -> Result<(), String> {
+    storage::save_api_key_with_id(&app, &id, &name, &api_key)
+}
+
+#[tauri::command]
+fn delete_api_key(app: AppHandle, id: String) -> Result<(), String> {
+    storage::delete_api_key(&app, &id)
+}
+
+#[tauri::command]
+fn get_api_key(app: AppHandle, id: String) -> Result<String, String> {
+    storage::get_api_key(&app, &id)
+}
+
+#[tauri::command]
 async fn start_google_oauth(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -317,6 +515,52 @@ fn logout_google_oauth(app: AppHandle, state: State<'_, AppState>) -> Result<(),
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+async fn connect_service_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    json_content: String,
+) -> Result<ServiceAccountStatus, String> {
+    let status = oauth::connect_service_account_json(&json_content).await?;
+    if let Ok(mut guard) = state.preferences.lock() {
+        guard.auth_mode = "serviceAccount".to_string();
+        if guard.gcp_project_id.trim().is_empty() {
+            if let Some(proj) = status.project_id.as_ref() {
+                guard.gcp_project_id = proj.clone();
+            }
+        }
+        let _ = storage::save_preferences(&app, &guard);
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+fn disconnect_service_account(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    storage::clear_service_account()?;
+    if let Ok(mut guard) = state.preferences.lock() {
+        if guard.auth_mode == "serviceAccount" {
+            guard.auth_mode = "apiKey".to_string();
+            let _ = storage::save_preferences(&app, &guard);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_quota_usage(state: State<'_, AppState>) -> QuotaUsageSnapshot {
+    gemini::get_quota_snapshot(&state.quota_tracker)
+}
+
+#[tauri::command]
+async fn check_credential_health(state: State<'_, AppState>) -> Result<CredentialHealthInfo, String> {
+    let (auth_mode, gcp_project_id) = state
+        .preferences
+        .lock()
+        .map(|p| (p.auth_mode.clone(), p.gcp_project_id.clone()))
+        .unwrap_or_else(|_| ("apiKey".to_string(), String::new()));
+    oauth::check_credential_health(&auth_mode, &gcp_project_id).await
 }
 
 /// Embeds and switches between persistent in-app WebViews (`aistudio` and `gemini`)
@@ -439,6 +683,7 @@ async fn start_gemini_stream(
         Arc::clone(&state.pending_approvals),
         Arc::clone(&state.roblox_relay),
         Arc::clone(&state.mcp_servers),
+        Arc::clone(&state.quota_tracker),
         request,
         auth_mode,
         gcp_project_id,
@@ -479,6 +724,7 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let handle = app.handle();
             let mut prefs = storage::load_preferences(handle);
@@ -501,6 +747,7 @@ pub fn run() {
                 active_stream: Arc::new(AsyncMutex::new(None)),
                 pending_approvals: gemini::new_pending_approvals(),
                 roblox_relay,
+                quota_tracker: gemini::new_quota_tracker(),
             });
 
             let toggle_item =
@@ -594,17 +841,30 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_bootstrap_state,
             save_sessions,
+            export_session,
             save_preferences,
             save_mcp_servers,
             test_mcp_server,
             get_bridge_templates,
+            save_bridge_template_override,
+            reset_bridge_template_override,
+            validate_bridge_template,
             export_bridge_files,
             fetch_engine_snapshot,
+            rerun_mcp_tool,
             resolve_tool_approval,
             set_api_key,
             clear_api_key,
+            list_api_keys,
+            save_api_key_with_id,
+            delete_api_key,
+            get_api_key,
             start_google_oauth,
             logout_google_oauth,
+            connect_service_account,
+            disconnect_service_account,
+            get_quota_usage,
+            check_credential_health,
             sync_embedded_view,
             reload_embedded_view,
             navigate_embedded_home,

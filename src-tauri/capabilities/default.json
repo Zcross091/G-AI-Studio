@@ -15,6 +15,7 @@
     "autostart:allow-disable",
     "autostart:allow-is-enabled",
     "updater:default",
-    "opener:default"
+    "opener:default",
+    "dialog:default"
   ]
 }

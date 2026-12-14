@@ -1,5 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
@@ -8,9 +9,126 @@ use tokio::sync::{oneshot, Mutex};
 
 use crate::mcp::{self, SharedRobloxRelay};
 use crate::models::{
-    GeminiStreamEvent, GeminiStreamRequest, McpServerConfig, ToolCallRecord,
+    GeminiStreamEvent, GeminiStreamRequest, McpServerConfig, QuotaUsageSnapshot, ToolCallRecord,
 };
 use crate::{oauth, storage};
+
+pub struct QuotaTrackerInner {
+    request_timestamps_ms: VecDeque<u64>,
+    token_events: VecDeque<(u64, u64)>,
+    session_prompt_tokens: u64,
+    session_output_tokens: u64,
+    session_thought_tokens: u64,
+    total_requests: u64,
+    rate_limited_count: u32,
+    last_status_code: Option<u16>,
+    last_error: Option<String>,
+    last_updated_at: u64,
+}
+
+impl QuotaTrackerInner {
+    fn new() -> Self {
+        Self {
+            request_timestamps_ms: VecDeque::new(),
+            token_events: VecDeque::new(),
+            session_prompt_tokens: 0,
+            session_output_tokens: 0,
+            session_thought_tokens: 0,
+            total_requests: 0,
+            rate_limited_count: 0,
+            last_status_code: None,
+            last_error: None,
+            last_updated_at: 0,
+        }
+    }
+
+    fn prune(&mut self, now_ms: u64) {
+        let cutoff = now_ms.saturating_sub(60_000);
+        while self.request_timestamps_ms.front().is_some_and(|t| *t < cutoff) {
+            self.request_timestamps_ms.pop_front();
+        }
+        while self.token_events.front().is_some_and(|(t, _)| *t < cutoff) {
+            self.token_events.pop_front();
+        }
+    }
+
+    pub fn snapshot(&mut self) -> QuotaUsageSnapshot {
+        let now_ms = now_epoch_ms();
+        self.prune(now_ms);
+        let tokens_last_minute = self.token_events.iter().map(|(_, n)| *n).sum();
+        QuotaUsageSnapshot {
+            requests_last_minute: self.request_timestamps_ms.len() as u32,
+            tokens_last_minute,
+            session_prompt_tokens: self.session_prompt_tokens,
+            session_output_tokens: self.session_output_tokens,
+            session_thought_tokens: self.session_thought_tokens,
+            total_requests: self.total_requests,
+            rate_limited_count: self.rate_limited_count,
+            last_status_code: self.last_status_code,
+            last_error: self.last_error.clone(),
+            last_updated_at: self.last_updated_at,
+        }
+    }
+
+    pub fn record_request(&mut self, status_code: u16, error: Option<String>) -> QuotaUsageSnapshot {
+        let now_ms = now_epoch_ms();
+        self.prune(now_ms);
+        self.request_timestamps_ms.push_back(now_ms);
+        self.total_requests = self.total_requests.saturating_add(1);
+        if status_code == 429 {
+            self.rate_limited_count = self.rate_limited_count.saturating_add(1);
+        }
+        self.last_status_code = Some(status_code);
+        self.last_error = error;
+        self.last_updated_at = now_ms;
+        self.snapshot()
+    }
+
+    pub fn record_token_delta(
+        &mut self,
+        prompt_delta: u64,
+        output_delta: u64,
+        thought_delta: u64,
+    ) -> QuotaUsageSnapshot {
+        let now_ms = now_epoch_ms();
+        self.prune(now_ms);
+        let added = prompt_delta
+            .saturating_add(output_delta)
+            .saturating_add(thought_delta);
+        if added > 0 {
+            self.token_events.push_back((now_ms, added));
+        }
+        self.session_prompt_tokens = self.session_prompt_tokens.saturating_add(prompt_delta);
+        self.session_output_tokens = self.session_output_tokens.saturating_add(output_delta);
+        self.session_thought_tokens = self.session_thought_tokens.saturating_add(thought_delta);
+        self.last_updated_at = now_ms;
+        self.snapshot()
+    }
+}
+
+pub type SharedQuotaTracker = Arc<StdMutex<QuotaTrackerInner>>;
+
+pub fn new_quota_tracker() -> SharedQuotaTracker {
+    Arc::new(StdMutex::new(QuotaTrackerInner::new()))
+}
+
+pub fn get_quota_snapshot(tracker: &SharedQuotaTracker) -> QuotaUsageSnapshot {
+    tracker
+        .lock()
+        .map(|mut g| g.snapshot())
+        .unwrap_or_default()
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn emit_quota_update(app: &AppHandle, snapshot: QuotaUsageSnapshot) {
+    let _ = app.emit("gemini:quota", snapshot);
+}
 
 pub struct ActiveStreamHandle {
     pub stream_id: String,
@@ -297,12 +415,25 @@ pub async fn start_stream(
     pending_approvals: PendingToolApprovals,
     roblox_relay: SharedRobloxRelay,
     mcp_servers_state: Arc<StdMutex<Vec<McpServerConfig>>>,
+    quota_tracker: SharedQuotaTracker,
     req: GeminiStreamRequest,
     auth_mode: String,
     gcp_project_id: String,
 ) -> Result<(), String> {
-    let using_oauth = auth_mode == "oauth";
-    let credential = if using_oauth {
+    let using_oauth = auth_mode == "oauth" || auth_mode == "serviceAccount";
+    let credential = if auth_mode == "serviceAccount" {
+        let token = oauth::get_valid_service_account_token().await?;
+        let trimmed_proj = gcp_project_id.trim().to_string();
+        let effective_proj = if !trimmed_proj.is_empty() {
+            Some(trimmed_proj)
+        } else {
+            storage::load_service_account().and_then(|sa| sa.project_id)
+        };
+        GeminiCredential::OAuthBearer {
+            token,
+            gcp_project_id: effective_proj,
+        }
+    } else if auth_mode == "oauth" {
         let token = oauth::get_valid_access_token().await?;
         let trimmed_proj = gcp_project_id.trim().to_string();
         GeminiCredential::OAuthBearer {
@@ -507,6 +638,11 @@ pub async fn start_stream(
             if !response.status().is_success() {
                 let status = response.status().as_u16();
                 let err_body = response.text().await.unwrap_or_default();
+                let formatted_err = format_api_error(status, &err_body, using_oauth);
+                if let Ok(mut qt) = quota_tracker.lock() {
+                    let snap = qt.record_request(status, Some(formatted_err.clone()));
+                    emit_quota_update(&app, snap);
+                }
                 emit_stream_event(
                     &app,
                     GeminiStreamEvent {
@@ -515,17 +651,25 @@ pub async fn start_stream(
                         turn_id,
                         kind: "error".to_string(),
                         text: None,
-                        error: Some(format_api_error(status, &err_body, using_oauth)),
+                        error: Some(formatted_err),
                         tool_call: None,
                     },
                 );
                 return;
             }
 
+            if let Ok(mut qt) = quota_tracker.lock() {
+                let snap = qt.record_request(response.status().as_u16(), None);
+                emit_quota_update(&app, snap);
+            }
+
             let mut bytes_stream = response.bytes_stream();
             let mut buffer = String::new();
             let mut raw_model_parts: Vec<Value> = Vec::new();
             let mut pending_calls: Vec<PendingFunctionCall> = Vec::new();
+            let mut step_prompt_tokens: u64 = 0;
+            let mut step_output_tokens: u64 = 0;
+            let mut step_thought_tokens: u64 = 0;
 
             loop {
                 let next_chunk = tokio::select! {
@@ -558,6 +702,24 @@ pub async fn start_stream(
                             }
 
                             if let Ok(parsed) = serde_json::from_str::<Value>(raw_json) {
+                                if let Some(usage) = parsed.get("usageMetadata") {
+                                    let p = usage.get("promptTokenCount").and_then(Value::as_u64).unwrap_or(step_prompt_tokens);
+                                    let o = usage.get("candidatesTokenCount").and_then(Value::as_u64).unwrap_or(step_output_tokens);
+                                    let th = usage.get("thoughtsTokenCount").and_then(Value::as_u64).unwrap_or(step_thought_tokens);
+                                    let dp = p.saturating_sub(step_prompt_tokens);
+                                    let do_ = o.saturating_sub(step_output_tokens);
+                                    let dth = th.saturating_sub(step_thought_tokens);
+                                    step_prompt_tokens = p;
+                                    step_output_tokens = o;
+                                    step_thought_tokens = th;
+                                    if dp > 0 || do_ > 0 || dth > 0 {
+                                        if let Ok(mut qt) = quota_tracker.lock() {
+                                            let snap = qt.record_token_delta(dp, do_, dth);
+                                            emit_quota_update(&app, snap);
+                                        }
+                                    }
+                                }
+
                                 if let Some(parts) = parsed
                                     .pointer("/candidates/0/content/parts")
                                     .and_then(|v| v.as_array())

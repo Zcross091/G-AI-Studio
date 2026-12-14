@@ -135,8 +135,40 @@ fn parse_port_from_url(raw_url: &str, fallback: u16) -> u16 {
 fn is_localhost_url(raw_url: &str) -> bool {
     Url::parse(raw_url.trim())
         .ok()
-        .and_then(|u| u.host_str().map(|h| h == "127.0.0.1" || h == "localhost"))
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]")
+        })
         .unwrap_or(false)
+}
+
+fn effective_timeout(config: &McpServerConfig) -> Duration {
+    let secs = if config.timeout_secs == 0 {
+        30
+    } else {
+        config.timeout_secs.clamp(5, 300)
+    };
+    Duration::from_secs(secs)
+}
+
+fn validate_http_url(raw_url: &str) -> Result<Url, String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return Err("HTTP endpoint URL is required.".to_string());
+    }
+    let parsed = Url::parse(trimmed).map_err(|e| format!("Invalid MCP URL '{trimmed}': {e}"))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        other => {
+            return Err(format!(
+                "Unsupported MCP URL scheme '{other}'. Use http:// or https://."
+            ))
+        }
+    }
+    if parsed.host_str().unwrap_or("").is_empty() {
+        return Err(format!("MCP URL '{trimmed}' is missing a host."));
+    }
+    Ok(parsed)
 }
 
 pub async fn ensure_roblox_relay(relay: &SharedRobloxRelay, port: u16) -> Result<(), String> {
@@ -253,6 +285,7 @@ pub async fn ensure_roblox_relay(relay: &SharedRobloxRelay, port: u16) -> Result
 async fn enqueue_roblox_job(
     relay: &SharedRobloxRelay,
     port: u16,
+    timeout: Duration,
     method: &str,
     tool_name: Option<&str>,
     arguments: Option<Value>,
@@ -280,7 +313,7 @@ async fn enqueue_roblox_job(
         rx
     };
 
-    tokio::time::timeout(Duration::from_secs(12), rx)
+    tokio::time::timeout(timeout, rx)
         .await
         .map_err(|_| "Roblox Studio plugin timed out waiting to execute command.".to_string())?
         .map_err(|_| "Roblox Studio plugin response channel dropped.".to_string())
@@ -318,10 +351,8 @@ async fn http_rpc_call(
     method: &str,
     params: Value,
 ) -> Result<Value, String> {
-    let url = config.url.trim();
-    if url.is_empty() {
-        return Err("HTTP endpoint URL is required.".to_string());
-    }
+    let parsed_url = validate_http_url(&config.url)?;
+    let url = parsed_url.as_str();
 
     let mut body = json!({
         "jsonrpc": "2.0",
@@ -457,9 +488,12 @@ async fn run_stdio_sequence(
 
     let mut stdout_lines = BufReader::new(stdout).lines();
 
+    let timeout = effective_timeout(config);
+
     async fn read_rpc_response(
         lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
         expected_id: u64,
+        timeout: Duration,
     ) -> Result<Value, String> {
         let fut = async {
             while let Some(line) = lines
@@ -486,7 +520,7 @@ async fn run_stdio_sequence(
             }
             Err("MCP server exited before responding.".to_string())
         };
-        tokio::time::timeout(Duration::from_secs(12), fut)
+        tokio::time::timeout(timeout, fut)
             .await
             .map_err(|_| "Timed out waiting for stdio MCP server response.".to_string())?
     }
@@ -498,7 +532,7 @@ async fn run_stdio_sequence(
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": { "name": "g-ai-studio", "version": "0.1.5" }
+            "clientInfo": { "name": "g-ai-studio", "version": "0.1.6" }
         }
     });
     stdin
@@ -507,7 +541,7 @@ async fn run_stdio_sequence(
         .map_err(|e| format!("Failed writing initialize to MCP stdin: {e}"))?;
     let _ = stdin.flush().await;
 
-    let init_res = match read_rpc_response(&mut stdout_lines, 1).await {
+    let init_res = match read_rpc_response(&mut stdout_lines, 1, timeout).await {
         Ok(v) => v,
         Err(e) => {
             let tail = stderr_ring.lock().await.iter().cloned().collect::<Vec<_>>().join("\n");
@@ -548,7 +582,7 @@ async fn run_stdio_sequence(
             .await
             .map_err(|e| format!("Failed sending tools/call to MCP server: {e}"))?;
         let _ = stdin.flush().await;
-        call_result = Some(read_rpc_response(&mut stdout_lines, 2).await?);
+        call_result = Some(read_rpc_response(&mut stdout_lines, 2, timeout).await?);
     } else {
         let list_req = json!({
             "jsonrpc": "2.0",
@@ -561,7 +595,7 @@ async fn run_stdio_sequence(
             .await
             .map_err(|e| format!("Failed sending tools/list to MCP server: {e}"))?;
         let _ = stdin.flush().await;
-        let list_res = read_rpc_response(&mut stdout_lines, 2).await?;
+        let list_res = read_rpc_response(&mut stdout_lines, 2, timeout).await?;
         if let Some(arr) = list_res.get("tools").and_then(|v| v.as_array()) {
             tools = arr.iter().filter_map(parse_tool_info).collect();
         }
@@ -605,9 +639,11 @@ pub async fn test_server_connection(
         };
     }
 
+    let timeout = effective_timeout(config);
+
     if config.preset_kind == "roblox" && is_localhost_url(&config.url) {
         let port = parse_port_from_url(&config.url, 44755);
-        return match enqueue_roblox_job(roblox_relay, port, "tools/list", None, None).await {
+        return match enqueue_roblox_job(roblox_relay, port, timeout, "tools/list", None, None).await {
             Ok(res) => {
                 let tools = res
                     .get("tools")
@@ -634,7 +670,7 @@ pub async fn test_server_connection(
         };
     }
 
-    let client = match Client::builder().timeout(Duration::from_secs(12)).build() {
+    let client = match Client::builder().timeout(timeout).build() {
         Ok(c) => c,
         Err(e) => {
             return McpTestResult {
@@ -767,11 +803,14 @@ pub async fn call_tool(
         return format_tool_output(&res);
     }
 
+    let timeout = effective_timeout(config);
+
     if config.preset_kind == "roblox" && is_localhost_url(&config.url) {
         let port = parse_port_from_url(&config.url, 44755);
         let res = enqueue_roblox_job(
             roblox_relay,
             port,
+            timeout,
             "tools/call",
             Some(tool_name),
             Some(arguments),
@@ -781,7 +820,7 @@ pub async fn call_tool(
     }
 
     let client = Client::builder()
-        .timeout(Duration::from_secs(20))
+        .timeout(timeout)
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
@@ -883,4 +922,32 @@ pub async fn fetch_engine_snapshot(
     }
 
     Ok(sections.join("\n\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_http_and_remote_urls() {
+        assert!(validate_http_url("https://mcp.example.com/v1/mcp").is_ok());
+        assert!(validate_http_url("http://127.0.0.1:6505/mcp").is_ok());
+        assert!(validate_http_url("ftp://example.com/mcp").is_err());
+        assert!(validate_http_url("").is_err());
+        assert!(is_localhost_url("http://localhost:6505/mcp"));
+        assert!(!is_localhost_url("https://mcp.example.com/mcp"));
+    }
+
+    #[test]
+    fn clamps_mcp_timeout_range() {
+        let mut cfg = McpServerConfig::default();
+        cfg.timeout_secs = 0;
+        assert_eq!(effective_timeout(&cfg), Duration::from_secs(30));
+        cfg.timeout_secs = 2;
+        assert_eq!(effective_timeout(&cfg), Duration::from_secs(5));
+        cfg.timeout_secs = 900;
+        assert_eq!(effective_timeout(&cfg), Duration::from_secs(300));
+        cfg.timeout_secs = 45;
+        assert_eq!(effective_timeout(&cfg), Duration::from_secs(45));
+    }
 }

@@ -30,7 +30,9 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Type-check and build dist/
+      - name: Type-check and build public-only dist/
+        env:
+          VITE_GAI_WEB_ONLY: "true"
         run: |
           npm run lint
           npm run build

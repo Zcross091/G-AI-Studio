@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PanelLeft, Plus, Settings } from 'lucide-react';
+import { PanelLeft, Plus, Settings, X } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
 import { EmbeddedPoolView } from './components/EmbeddedPoolView';
 import { HistorySidebar } from './components/HistorySidebar';
@@ -9,18 +9,29 @@ import { UpdateNotice } from './components/UpdateNotice';
 import { Workbench } from './components/Workbench';
 import {
   abortGeminiStream,
+  checkCredentialHealth,
   clearApiKey,
   clearEmbeddedSessions,
+  connectServiceAccount,
+  deleteApiKey,
+  disconnectServiceAccount,
+  exportSession,
   fetchEngineSnapshot,
+  getApiKey,
   getBootstrapState,
   isTauriDesktop,
+  listApiKeys,
   logoutGoogleOAuth,
   navigateEmbeddedHome,
   onGeminiStreamEvent,
+  onMcpDiscovery,
+  onQuotaUsage,
   onTrayNewPrompt,
   onTraySwitchMode,
   reloadEmbeddedView,
+  rerunMcpTool,
   resolveToolApproval,
+  saveApiKeyWithId,
   saveMcpServers,
   savePreferences,
   saveSessions,
@@ -34,14 +45,19 @@ import { useUpdater } from './lib/useUpdater';
 import {
   DEFAULT_MCP_PRESETS,
   DEFAULT_PREFERENCES,
+  DEFAULT_QUOTA_USAGE,
   getModelSpec,
+  type ApiKeyEntry,
   type AppPreferences,
   type EmbeddedPool,
   type GeminiModelId,
   type McpServerConfig,
   type MessageTurn,
   type OAuthProfile,
+  type QuotaUsageSnapshot,
+  type ServiceAccountStatus,
   type Session,
+  type SessionExportFormat,
   type StudioMode,
   type ThinkingLevelOption,
   type ToolApprovalDecision,
@@ -126,7 +142,10 @@ export default function App() {
   const updater = useUpdater();
   const [hydrated, setHydrated] = useState(false);
   const [hasApiKey, setHasApiKey] = useState(false);
+  const [apiKeys, setApiKeys] = useState<ApiKeyEntry[]>([]);
   const [oauthProfile, setOauthProfile] = useState<OAuthProfile | null>(null);
+  const [serviceAccount, setServiceAccount] = useState<ServiceAccountStatus | null>(null);
+  const [quotaUsage, setQuotaUsage] = useState<QuotaUsageSnapshot>(DEFAULT_QUOTA_USAGE);
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>(DEFAULT_MCP_PRESETS);
   const [useMcpTools, setUseMcpTools] = useState<boolean>(true);
@@ -140,6 +159,7 @@ export default function App() {
   const [headerTitleDraft, setHeaderTitleDraft] = useState('Untitled Prompt');
 
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const historySearchRef = useRef<HTMLInputElement | null>(null);
   const sessionsRef = useRef<Session[]>(sessions);
   sessionsRef.current = sessions;
   const preferencesRef = useRef<AppPreferences>(preferences);
@@ -173,6 +193,12 @@ export default function App() {
       const loadedPrefs: AppPreferences = {
         ...DEFAULT_PREFERENCES,
         ...state.preferences,
+        theme:
+          state.preferences.theme === 'dark' ||
+          state.preferences.theme === 'light' ||
+          state.preferences.theme === 'system'
+            ? state.preferences.theme
+            : 'system',
         studioMode:
           state.preferences.studioMode === 'gemini' ||
           state.preferences.studioMode === 'workbench' ||
@@ -186,7 +212,10 @@ export default function App() {
           : [createEmptySession(loadedPrefs.defaultModel)];
 
       setHasApiKey(state.hasApiKey);
+      setApiKeys(Object.values(loadedPrefs.keys));
       setOauthProfile(state.oauthProfile ?? null);
+      setServiceAccount(state.serviceAccount ?? null);
+      setQuotaUsage(state.quotaUsage ?? DEFAULT_QUOTA_USAGE);
       setPreferences(loadedPrefs);
       setMcpServers(
         state.mcpServers && state.mcpServers.length > 0 ? state.mcpServers : DEFAULT_MCP_PRESETS,
@@ -205,6 +234,26 @@ export default function App() {
   useEffect(() => {
     void checkForAppUpdate();
   }, []);
+
+  // Apply Dark/Light theme with prefers-color-scheme auto-detection and manual override
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const applyTheme = () => {
+      const mode = preferences.theme;
+      const isDark = mode === 'dark' || (mode === 'system' && media.matches);
+      const root = document.documentElement;
+      root.classList.toggle('dark', isDark);
+      root.classList.toggle('light', !isDark);
+      root.style.colorScheme = isDark ? 'dark' : 'light';
+    };
+    applyTheme();
+    if (preferences.theme === 'system') {
+      media.addEventListener('change', applyTheme);
+      return () => media.removeEventListener('change', applyTheme);
+    }
+    return undefined;
+  }, [preferences.theme]);
 
   const activeSession = useMemo(() => {
     return (
@@ -336,6 +385,17 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         handleNewSession();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        if (preferencesRef.current.sidebarCollapsed) {
+          const nextPrefs = { ...preferencesRef.current, sidebarCollapsed: false };
+          setPreferences(nextPrefs);
+          void savePreferences(nextPrefs);
+        }
+        window.setTimeout(() => {
+          historySearchRef.current?.focus();
+          historySearchRef.current?.select();
+        }, 30);
       } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
         e.preventDefault();
         setSettingsOpen((o) => !o);
@@ -344,6 +404,31 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleNewSession]);
+
+  useEffect(() => {
+    let unlistenDiscovery: (() => void) | undefined;
+    let unlistenQuota: (() => void) | undefined;
+    void onMcpDiscovery(() => {
+      void getBootstrapState().then((state) => {
+        setMcpServers(
+          state.mcpServers && state.mcpServers.length > 0
+            ? state.mcpServers
+            : DEFAULT_MCP_PRESETS,
+        );
+      });
+    }).then((fn) => {
+      unlistenDiscovery = fn;
+    });
+    void onQuotaUsage((snap) => {
+      setQuotaUsage(snap);
+    }).then((fn) => {
+      unlistenQuota = fn;
+    });
+    return () => {
+      unlistenDiscovery?.();
+      unlistenQuota?.();
+    };
+  }, []);
 
   const updateActiveSession = useCallback(
     (updater: (s: Session) => Session, persistNow = false) => {
@@ -448,15 +533,21 @@ export default function App() {
     };
 
     const nextHistory = [...activeSession.messages, userTurn];
+    const shouldAutoName =
+      preferencesRef.current.autoNameSessions &&
+      activeSession.messages.length === 0 &&
+      activeSession.title === 'Untitled Prompt';
+    const nextTitle = shouldAutoName ? deriveSessionTitle(promptText) : activeSession.title;
     const updatedSession: Session = {
       ...activeSession,
-      title:
-        activeSession.messages.length === 0 && activeSession.title === 'Untitled Prompt'
-          ? deriveSessionTitle(promptText)
-          : activeSession.title,
+      title: nextTitle,
       updatedAt: now,
       messages: [...nextHistory, modelTurn],
     };
+
+    if (shouldAutoName && nextTitle !== 'Untitled Prompt') {
+      showNotice(`Session named: "${nextTitle}"`);
+    }
 
     setSessions((prev) => {
       const next = prev.map((s) => (s.id === activeSession.id ? updatedSession : s));
@@ -510,16 +601,33 @@ export default function App() {
     setShortcutError(err ?? null);
   };
 
-  const handleSaveApiKey = async (key: string) => {
-    await setApiKey(key);
-    setHasApiKey(true);
+  const handleSaveApiKey = async (id: string, name: string, key: string) => {
+    await saveApiKeyWithId(id, name, key);
+    const keys = await listApiKeys();
+    setApiKeys(keys);
+    setHasApiKey(keys.length > 0);
     const nextPrefs: AppPreferences = { ...preferences, authMode: 'apiKey' };
     setPreferences(nextPrefs);
     await savePreferences(nextPrefs);
   };
 
+  const handleDeleteApiKey = async (id: string) => {
+    await deleteApiKey(id);
+    const keys = await listApiKeys();
+    setApiKeys(keys);
+    setHasApiKey(keys.length > 0);
+  };
+
+  const handleGetApiKey = async (id: string) => {
+    return await getApiKey(id);
+  };
+
   const handleClearApiKey = async () => {
-    await clearApiKey();
+    // Clear all keys - this is a bulk operation
+    for (const key of apiKeys) {
+      await deleteApiKey(key.id);
+    }
+    setApiKeys([]);
     setHasApiKey(false);
     if (oauthProfile) {
       const nextPrefs: AppPreferences = { ...preferences, authMode: 'oauth' };
@@ -546,6 +654,30 @@ export default function App() {
       ...prev,
       authMode: prev.authMode === 'oauth' ? 'apiKey' : prev.authMode,
     }));
+  };
+
+  const handleConnectServiceAccount = async (jsonContent: string) => {
+    const status = await connectServiceAccount(jsonContent);
+    setServiceAccount(status);
+    setPreferences((prev) => ({
+      ...prev,
+      authMode: 'serviceAccount',
+      gcpProjectId: prev.gcpProjectId.trim() || status.projectId || '',
+    }));
+    return status;
+  };
+
+  const handleDisconnectServiceAccount = async () => {
+    await disconnectServiceAccount();
+    setServiceAccount(null);
+    setPreferences((prev) => ({
+      ...prev,
+      authMode: prev.authMode === 'serviceAccount' ? 'apiKey' : prev.authMode,
+    }));
+  };
+
+  const handleCheckCredentialHealth = async () => {
+    return await checkCredentialHealth();
   };
 
   const handleInstallUpdate = useCallback(() => {
@@ -621,6 +753,52 @@ export default function App() {
     [activeSession.messages],
   );
 
+  const handleRerunToolCall = useCallback(
+    async (turnId: string, toolCall: ToolCallRecord) => {
+      const targetSessionId = activeSession.id;
+      const setCallPatch = (patch: Partial<ToolCallRecord>) => {
+        setSessions((prev) => {
+          const next = prev.map((s) =>
+            s.id !== targetSessionId
+              ? s
+              : {
+                  ...s,
+                  updatedAt: Date.now(),
+                  messages: s.messages.map((m) =>
+                    m.id !== turnId
+                      ? m
+                      : {
+                          ...m,
+                          toolCalls: (m.toolCalls ?? []).map((tc) =>
+                            tc.id === toolCall.id ? { ...tc, ...patch } : tc,
+                          ),
+                        },
+                  ),
+                },
+          );
+          void saveSessions(persistableSessions(next));
+          return next;
+        });
+      };
+
+      setCallPatch({ status: 'running', error: undefined });
+      try {
+        const output = await rerunMcpTool(
+          toolCall.serverId,
+          toolCall.toolName,
+          toolCall.args ?? {},
+        );
+        setCallPatch({ status: 'completed', output, error: undefined });
+        showNotice(`Re-ran ${toolCall.serverName} · ${toolCall.toolName}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Tool re-run failed.';
+        setCallPatch({ status: 'error', error: msg });
+        showNotice(msg);
+      }
+    },
+    [activeSession.id, showNotice],
+  );
+
   const handleCopyEngineSnapshot = useCallback(async () => {
     try {
       const snapshot = await fetchEngineSnapshot();
@@ -633,6 +811,21 @@ export default function App() {
       showNotice(msg);
     }
   }, [showNotice]);
+
+  const handleExportSession = useCallback(
+    async (targetSession: Session, format: SessionExportFormat) => {
+      try {
+        const savedPath = await exportSession(targetSession, format);
+        if (savedPath) {
+          showNotice(`Exported session to ${savedPath}`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to export session.';
+        showNotice(msg);
+      }
+    },
+    [showNotice],
+  );
 
   const commitHeaderTitle = () => {
     const trimmed = headerTitleDraft.trim();
@@ -655,12 +848,14 @@ export default function App() {
           sessions={sessions}
           activeSessionId={activeSession.id}
           summonShortcut={preferences.summonShortcut}
+          searchInputRef={historySearchRef}
           onSelectSession={(id) => {
             if (!activeStreamId) setActiveSessionId(id);
           }}
           onNewSession={handleNewSession}
           onRenameSession={handleRenameSession}
           onDeleteSession={handleDeleteSession}
+          onExportSession={(target, format) => void handleExportSession(target, format)}
         />
       )}
 
@@ -763,6 +958,8 @@ export default function App() {
             isStreaming={activeStreamId !== null}
             hasApiKey={hasApiKey}
             oauthProfile={oauthProfile}
+            serviceAccount={serviceAccount}
+            quotaUsage={quotaUsage}
             isDesktop={isDesktop}
             summonShortcut={preferences.summonShortcut}
             mcpServers={mcpServers}
@@ -770,6 +967,7 @@ export default function App() {
             onToggleUseMcpTools={() => setUseMcpTools((v) => !v)}
             onOpenPlugins={() => handleSetStudioMode('plugins')}
             onResolveToolApproval={handleResolveToolApproval}
+            onRerunToolCall={handleRerunToolCall}
             onOpenSettings={() => setSettingsOpen(true)}
             onSwitchToEmbedded={(pool) => handleSetStudioMode(pool)}
             onChangeModel={(model) =>
@@ -784,6 +982,7 @@ export default function App() {
             onSendPrompt={(text) => void handleSendPrompt(text)}
             onStopStreaming={() => void handleStopStreaming()}
             onRetryTurn={(turnId) => void handleRetryTurn(turnId)}
+            onExportSession={(format) => void handleExportSession(activeSession, format)}
             composerRef={composerRef}
           />
         ) : preferences.studioMode === 'plugins' ? (
@@ -834,16 +1033,24 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         hasApiKey={hasApiKey}
+        apiKeys={apiKeys}
         oauthProfile={oauthProfile}
+        serviceAccount={serviceAccount}
+        quotaUsage={quotaUsage}
         isDesktop={isDesktop}
         preferences={preferences}
         shortcutError={shortcutError}
         updaterState={updater}
         onClose={() => setSettingsOpen(false)}
         onSaveApiKey={handleSaveApiKey}
+        onDeleteApiKey={handleDeleteApiKey}
+        onGetApiKey={handleGetApiKey}
         onClearApiKey={handleClearApiKey}
         onStartGoogleOAuth={handleStartGoogleOAuth}
         onLogoutGoogleOAuth={handleLogoutGoogleOAuth}
+        onConnectServiceAccount={handleConnectServiceAccount}
+        onDisconnectServiceAccount={handleDisconnectServiceAccount}
+        onCheckCredentialHealth={handleCheckCredentialHealth}
         onClearEmbeddedSessions={handleClearEmbeddedCookies}
         onSavePreferences={handleSavePreferences}
         onCheckForUpdates={handleCheckForUpdates}
@@ -856,6 +1063,21 @@ export default function App() {
         onInstall={handleInstallUpdate}
         onOpenReleases={handleOpenReleases}
       />
+
+      {handoffNotice &&
+        (preferences.studioMode === 'workbench' || preferences.studioMode === 'plugins') && (
+          <div className="fixed bottom-4 right-4 z-40 max-w-sm rounded-lg border border-[#4F8BFF]/50 bg-[#12151B] shadow-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs text-[#E5E7EB]">
+            <span className="truncate">{handoffNotice}</span>
+            <button
+              type="button"
+              onClick={() => setHandoffNotice(null)}
+              aria-label="Dismiss notification"
+              className="text-[#9CA3AF] hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
     </div>
   );
 }

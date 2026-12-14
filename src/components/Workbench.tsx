@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   Loader2,
   Plug,
   RotateCcw,
@@ -23,7 +24,10 @@ import {
   type GeminiModelId,
   type McpServerConfig,
   type OAuthProfile,
+  type QuotaUsageSnapshot,
+  type ServiceAccountStatus,
   type Session,
+  type SessionExportFormat,
   type ThinkingLevelOption,
   type ToolApprovalDecision,
   type ToolCallRecord,
@@ -36,6 +40,8 @@ interface WorkbenchProps {
   isStreaming: boolean;
   hasApiKey: boolean;
   oauthProfile: OAuthProfile | null;
+  serviceAccount: ServiceAccountStatus | null;
+  quotaUsage: QuotaUsageSnapshot;
   isDesktop: boolean;
   summonShortcut: string;
   mcpServers: McpServerConfig[];
@@ -43,6 +49,7 @@ interface WorkbenchProps {
   onToggleUseMcpTools: () => void;
   onOpenPlugins: () => void;
   onResolveToolApproval: (approvalId: string, decision: ToolApprovalDecision) => void;
+  onRerunToolCall: (turnId: string, toolCall: ToolCallRecord) => Promise<void>;
   onOpenSettings: () => void;
   onSwitchToEmbedded: (pool: 'aistudio' | 'gemini') => void;
   onChangeModel: (model: GeminiModelId) => void;
@@ -51,6 +58,7 @@ interface WorkbenchProps {
   onSendPrompt: (promptText: string) => void;
   onStopStreaming: () => void;
   onRetryTurn: (turnId: string) => void;
+  onExportSession: (format: SessionExportFormat) => void;
   composerRef: React.RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -61,11 +69,25 @@ const STARTER_PROMPTS = [
   'Draft a clean system instruction for strict senior code reviews',
 ];
 
+function summarizeToolCallOutcome(tc: ToolCallRecord): string | null {
+  const source = tc.error || tc.output;
+  if (!source) return null;
+  const lines = source.trim().split(/\r?\n/);
+  const firstLine = (lines[0] ?? '').trim();
+  const clipped = firstLine.length > 72 ? `${firstLine.slice(0, 72).trimEnd()}…` : firstLine;
+  if (lines.length > 1) {
+    return `${clipped} (${lines.length} lines)`;
+  }
+  return clipped;
+}
+
 export const Workbench: React.FC<WorkbenchProps> = ({
   session,
   isStreaming,
   hasApiKey,
   oauthProfile,
+  serviceAccount,
+  quotaUsage,
   isDesktop,
   summonShortcut,
   mcpServers,
@@ -73,6 +95,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
   onToggleUseMcpTools,
   onOpenPlugins,
   onResolveToolApproval,
+  onRerunToolCall,
   onOpenSettings,
   onSwitchToEmbedded,
   onChangeModel,
@@ -81,6 +104,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
   onSendPrompt,
   onStopStreaming,
   onRetryTurn,
+  onExportSession,
   composerRef,
 }) => {
   const [promptInput, setPromptInput] = useState('');
@@ -88,6 +112,8 @@ export const Workbench: React.FC<WorkbenchProps> = ({
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
   const [expandedToolCalls, setExpandedToolCalls] = useState<Record<string, boolean>>({});
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  const [copiedToolId, setCopiedToolId] = useState<string | null>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const modelSpec = getModelSpec(session.model);
@@ -95,7 +121,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     session.thinkingLevel && modelSpec.supportedThinking.includes(session.thinkingLevel)
       ? session.thinkingLevel
       : 'AUTO';
-  const hasWorkbenchCredential = hasApiKey || oauthProfile !== null;
+  const hasWorkbenchCredential = hasApiKey || oauthProfile !== null || serviceAccount !== null;
 
   useEffect(() => {
     setSystemOpen(session.systemInstruction.trim().length > 0);
@@ -117,6 +143,17 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     void navigator.clipboard.writeText(text).then(() => {
       setCopiedTurnId(turnId);
       window.setTimeout(() => setCopiedTurnId((curr) => (curr === turnId ? null : curr)), 1800);
+    });
+  };
+
+  const handleCopyToolOutcome = (tc: ToolCallRecord) => {
+    const payload =
+      tc.output ??
+      tc.error ??
+      JSON.stringify({ tool: tc.toolName, args: tc.args ?? {} }, null, 2);
+    void navigator.clipboard.writeText(payload).then(() => {
+      setCopiedToolId(tc.id);
+      window.setTimeout(() => setCopiedToolId((curr) => (curr === tc.id ? null : curr)), 1800);
     });
   };
 
@@ -200,6 +237,42 @@ export const Workbench: React.FC<WorkbenchProps> = ({
               <span className="hidden md:inline">Connect Engine / MCP</span>
             </button>
           )}
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setExportMenuOpen((o) => !o)}
+              disabled={session.messages.length === 0}
+              title="Export session as Markdown, JSON, or Plain Text"
+              className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#232834] bg-[#0B0D11] text-xs text-[#9CA3AF] hover:text-white hover:border-[#4F8BFF]/60 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-[#4F8BFF]" />
+              <span className="hidden sm:inline">Export</span>
+            </button>
+            {exportMenuOpen && (
+              <div className="absolute right-0 top-8 z-30 w-40 rounded-lg border border-[#232834] bg-[#12151B] shadow-xl p-1">
+                {(
+                  [
+                    ['markdown', 'Markdown (.md)'],
+                    ['json', 'JSON (.json)'],
+                    ['text', 'Plain Text (.txt)'],
+                  ] as const
+                ).map(([fmt, label]) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      onExportSession(fmt);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded text-xs text-[#E5E7EB] hover:bg-[#181C24] hover:text-white text-left cursor-pointer"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -401,6 +474,9 @@ export const Workbench: React.FC<WorkbenchProps> = ({
                       {turn.toolCalls.map((tc: ToolCallRecord) => {
                         const isPending = tc.status === 'pending_approval';
                         const isExpanded = expandedToolCalls[tc.id] ?? isPending;
+                        const summaryPreview = summarizeToolCallOutcome(tc);
+                        const canRerun =
+                          isDesktop && !isStreaming && tc.status !== 'running' && tc.status !== 'pending_approval';
                         const statusColor =
                           tc.status === 'completed'
                             ? 'text-[#16A34A]'
@@ -419,49 +495,100 @@ export const Workbench: React.FC<WorkbenchProps> = ({
                                 : 'border-[#232834] bg-[#0B0D11]'
                             }`}
                           >
-                            <button
-                              type="button"
-                              onClick={() => toggleToolCall(tc.id)}
-                              className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#181C24]/50"
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                {tc.status === 'running' ? (
-                                  <Loader2 className="w-3.5 h-3.5 text-[#4F8BFF] animate-spin shrink-0" />
-                                ) : tc.status === 'pending_approval' ? (
-                                  <ShieldAlert className="w-3.5 h-3.5 text-[#FBBF24] shrink-0" />
-                                ) : tc.status === 'completed' ? (
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
-                                ) : (
-                                  <XCircle className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
-                                )}
-                                <span className="text-[11.5px] font-medium text-[#D1D5DB] truncate">
-                                  {tc.serverName}
-                                </span>
-                                <span className="text-[#6B7280]">·</span>
-                                <span className="font-mono text-[11.5px] text-white truncate">
-                                  {tc.toolName}
-                                </span>
-                              </div>
+                            <div className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#181C24]/50">
+                              <button
+                                type="button"
+                                onClick={() => toggleToolCall(tc.id)}
+                                className="flex-1 min-w-0 flex items-start gap-2 text-left cursor-pointer"
+                              >
+                                <div className="mt-0.5 shrink-0">
+                                  {tc.status === 'running' ? (
+                                    <Loader2 className="w-3.5 h-3.5 text-[#4F8BFF] animate-spin" />
+                                  ) : tc.status === 'pending_approval' ? (
+                                    <ShieldAlert className="w-3.5 h-3.5 text-[#FBBF24]" />
+                                  ) : tc.status === 'completed' ? (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A]" />
+                                  ) : (
+                                    <XCircle className="w-3.5 h-3.5 text-[#DC2626]" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="text-[11.5px] font-medium text-[#D1D5DB] truncate">
+                                      {tc.serverName}
+                                    </span>
+                                    <span className="text-[#6B7280]">·</span>
+                                    <span className="font-mono text-[11.5px] text-white truncate">
+                                      {tc.toolName}
+                                    </span>
+                                  </div>
+                                  {!isExpanded && summaryPreview && (
+                                    <div className="mt-0.5 font-mono text-[10.5px] text-[#9CA3AF] truncate">
+                                      {summaryPreview}
+                                    </div>
+                                  )}
+                                </div>
+                              </button>
 
-                              <div className="flex items-center gap-2 shrink-0">
-                                <span className={`font-mono text-[11px] ${statusColor}`}>
-                                  {tc.status === 'pending_approval'
-                                    ? 'Approval Required'
-                                    : tc.status === 'running'
-                                      ? 'Running'
-                                      : tc.status === 'completed'
-                                        ? 'Done'
-                                        : tc.status === 'denied'
-                                          ? 'Denied'
-                                          : 'Error'}
-                                </span>
-                                {isExpanded ? (
-                                  <ChevronDown className="w-3.5 h-3.5 text-[#6B7280]" />
-                                ) : (
-                                  <ChevronRight className="w-3.5 h-3.5 text-[#6B7280]" />
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {(tc.output || tc.error) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyToolOutcome(tc)}
+                                    title="Copy tool result"
+                                    aria-label="Copy tool result"
+                                    className="h-6 px-1.5 inline-flex items-center gap-1 rounded border border-[#232834] bg-[#12151B] text-[10.5px] text-[#9CA3AF] hover:text-white cursor-pointer"
+                                  >
+                                    {copiedToolId === tc.id ? (
+                                      <>
+                                        <Check className="w-3 h-3 text-[#16A34A]" />
+                                        <span>Copied</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="w-3 h-3" />
+                                        <span className="hidden sm:inline">Copy</span>
+                                      </>
+                                    )}
+                                  </button>
                                 )}
+                                {canRerun && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onRerunToolCall(turn.id, tc)}
+                                    title="Re-run this MCP tool with the same arguments"
+                                    aria-label="Re-run MCP tool"
+                                    className="h-6 px-1.5 inline-flex items-center gap-1 rounded border border-[#232834] bg-[#12151B] text-[10.5px] text-[#9CA3AF] hover:text-white hover:border-[#4F8BFF]/60 cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span className="hidden sm:inline">Re-run</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleToolCall(tc.id)}
+                                  aria-label={isExpanded ? 'Collapse tool details' : 'Expand tool details'}
+                                  className="inline-flex items-center gap-1.5 cursor-pointer pl-1"
+                                >
+                                  <span className={`font-mono text-[11px] ${statusColor}`}>
+                                    {tc.status === 'pending_approval'
+                                      ? 'Approval Required'
+                                      : tc.status === 'running'
+                                        ? 'Running'
+                                        : tc.status === 'completed'
+                                          ? 'Done'
+                                          : tc.status === 'denied'
+                                            ? 'Denied'
+                                            : 'Error'}
+                                  </span>
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-3.5 h-3.5 text-[#6B7280]" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5 text-[#6B7280]" />
+                                  )}
+                                </button>
                               </div>
-                            </button>
+                            </div>
 
                             {isExpanded && (
                               <div className="px-3 pb-3 pt-2 border-t border-[#232834]/80 space-y-2.5 text-xs">
@@ -591,10 +718,16 @@ export const Workbench: React.FC<WorkbenchProps> = ({
             />
 
             <div className="pt-2 flex items-center justify-between gap-2 border-t border-[#232834]/70 mt-1">
-              <div className="text-[11px] font-mono text-[#6B7280] truncate">
+              <div className="text-[11px] font-mono text-[#6B7280] truncate tabular-nums">
                 {modelSpec.id}
-                {oauthProfile ? ` · ${oauthProfile.email}` : ''}
+                {oauthProfile
+                  ? ` · ${oauthProfile.email}`
+                  : serviceAccount
+                    ? ` · ${serviceAccount.clientEmail}`
+                    : ''}
                 {session.systemInstruction.trim() ? ' · system instruction active' : ''}
+                {quotaUsage.totalRequests > 0 &&
+                  ` · ${quotaUsage.requestsLastMinute} RPM · ${(quotaUsage.sessionPromptTokens + quotaUsage.sessionOutputTokens + quotaUsage.sessionThoughtTokens).toLocaleString()} tok`}
               </div>
 
               {isStreaming ? (

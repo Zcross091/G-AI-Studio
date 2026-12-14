@@ -12,9 +12,11 @@ export type ThinkingLevelOption =
   | 'HIGH'
   | 'XHIGH';
 
-export type WorkbenchAuthMode = 'apiKey' | 'oauth';
+export type WorkbenchAuthMode = 'apiKey' | 'oauth' | 'serviceAccount';
+export type ThemeMode = 'system' | 'dark' | 'light';
 export type EmbeddedPool = 'aistudio' | 'gemini';
 export type StudioMode = EmbeddedPool | 'workbench' | 'plugins';
+export type SessionExportFormat = 'markdown' | 'json' | 'text';
 
 export type McpPresetKind = 'roblox' | 'godot' | 'unity' | 'unreal' | 'custom';
 export type McpTransport = 'http' | 'stdio';
@@ -101,6 +103,54 @@ export interface OAuthProfile {
   picture?: string;
 }
 
+export interface ServiceAccountStatus {
+  clientEmail: string;
+  projectId?: string | null;
+  tokenUri: string;
+}
+
+export interface QuotaUsageSnapshot {
+  requestsLastMinute: number;
+  tokensLastMinute: number;
+  sessionPromptTokens: number;
+  sessionOutputTokens: number;
+  sessionThoughtTokens: number;
+  totalRequests: number;
+  rateLimitedCount: number;
+  lastStatusCode?: number | null;
+  lastError?: string | null;
+  lastUpdatedAt: number;
+}
+
+export const DEFAULT_QUOTA_USAGE: QuotaUsageSnapshot = {
+  requestsLastMinute: 0,
+  tokensLastMinute: 0,
+  sessionPromptTokens: 0,
+  sessionOutputTokens: 0,
+  sessionThoughtTokens: 0,
+  totalRequests: 0,
+  rateLimitedCount: 0,
+  lastStatusCode: null,
+  lastError: null,
+  lastUpdatedAt: 0,
+};
+
+export interface CredentialHealthInfo {
+  ok: boolean;
+  authMode: string;
+  summary: string;
+  expiresAt?: number | null;
+  scope?: string | null;
+  accountLabel?: string | null;
+}
+
+export interface ApiKeyEntry {
+  id: string;
+  name: string;
+  key: string;
+  createdAt: number;
+}
+
 export interface AppPreferences {
   summonShortcut: string;
   alwaysOnTop: boolean;
@@ -108,10 +158,13 @@ export interface AppPreferences {
   minimizeToTray: boolean;
   defaultModel: GeminiModelId;
   sidebarCollapsed: boolean;
+  autoNameSessions: boolean;
+  theme: ThemeMode;
   authMode: WorkbenchAuthMode;
   oauthClientId: string;
   gcpProjectId: string;
   studioMode: StudioMode;
+  keys: Record<string, ApiKeyEntry>;
 }
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
@@ -121,10 +174,13 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   minimizeToTray: true,
   defaultModel: 'gemini-4-hydrogen',
   sidebarCollapsed: false,
+  autoNameSessions: true,
+  theme: 'system',
   authMode: 'apiKey',
   oauthClientId: '',
   gcpProjectId: '',
   studioMode: 'aistudio',
+  keys: {},
 };
 
 export interface McpToolInfo {
@@ -134,6 +190,12 @@ export interface McpToolInfo {
   readOnlyHint?: boolean;
   destructiveHint?: boolean;
   classifiedReadOnly: boolean;
+}
+
+export interface LatencySample {
+  at: number;
+  latencyMs: number;
+  ok: boolean;
 }
 
 export interface McpServerConfig {
@@ -153,6 +215,9 @@ export interface McpServerConfig {
   lastStatus: 'disconnected' | 'connected' | 'error';
   lastError?: string | null;
   lastLatencyMs?: number | null;
+  latencyHistory: LatencySample[];
+  discovering: boolean;
+  timeoutSecs?: number;
 }
 
 export const DEFAULT_MCP_PRESETS: McpServerConfig[] = [
@@ -171,6 +236,9 @@ export const DEFAULT_MCP_PRESETS: McpServerConfig[] = [
     toolPolicies: {},
     discoveredTools: [],
     lastStatus: 'disconnected',
+    latencyHistory: [],
+    discovering: false,
+    timeoutSecs: 30,
   },
   {
     id: 'preset-godot',
@@ -187,6 +255,9 @@ export const DEFAULT_MCP_PRESETS: McpServerConfig[] = [
     toolPolicies: {},
     discoveredTools: [],
     lastStatus: 'disconnected',
+    latencyHistory: [],
+    discovering: false,
+    timeoutSecs: 30,
   },
   {
     id: 'preset-unity',
@@ -203,6 +274,9 @@ export const DEFAULT_MCP_PRESETS: McpServerConfig[] = [
     toolPolicies: {},
     discoveredTools: [],
     lastStatus: 'disconnected',
+    latencyHistory: [],
+    discovering: false,
+    timeoutSecs: 30,
   },
   {
     id: 'preset-unreal',
@@ -219,6 +293,9 @@ export const DEFAULT_MCP_PRESETS: McpServerConfig[] = [
     toolPolicies: {},
     discoveredTools: [],
     lastStatus: 'disconnected',
+    latencyHistory: [],
+    discovering: false,
+    timeoutSecs: 30,
   },
 ];
 
@@ -234,6 +311,7 @@ export interface McpTestResult {
 export interface BridgeFile {
   relativePath: string;
   content: string;
+  isOverridden?: boolean;
 }
 
 export interface BridgeTemplate {
@@ -242,12 +320,36 @@ export interface BridgeTemplate {
   defaultPort: number;
   installHint: string;
   suggestedTargetDir: string;
+  hasOverrides?: boolean;
   files: BridgeFile[];
+}
+
+export interface BridgeValidationResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface BridgeExportProgressEvent {
+  presetKind: string;
+  relativePath: string;
+  index: number;
+  total: number;
+  status: 'validating' | 'writing' | 'done' | 'error';
+  message?: string | null;
+}
+
+export interface BridgeExportResult {
+  written: string[];
+  validation: BridgeValidationResult;
+  openedFolder: boolean;
 }
 
 export interface AppBootstrapState {
   hasApiKey: boolean;
   oauthProfile?: OAuthProfile | null;
+  serviceAccount?: ServiceAccountStatus | null;
+  quotaUsage?: QuotaUsageSnapshot;
   preferences: AppPreferences;
   sessions: Session[];
   mcpServers: McpServerConfig[];
