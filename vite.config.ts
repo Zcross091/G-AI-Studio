@@ -34,7 +34,11 @@ export default defineConfig(() => ({
   },
   envPrefix: ['VITE_', 'TAURI_ENV_*'],
   build: {
-    target: process.env.TAURI_ENV_PLATFORM === 'windows' ? 'chrome105' : 'safari13',
+    target: process.env.TAURI_ENV_PLATFORM === 'windows'
+      ? 'chrome105'
+      : process.env.TAURI_ENV_PLATFORM === 'macos'
+        ? 'safari15'
+        : 'es2020',
     minify: !process.env.TAURI_ENV_DEBUG ? ('esbuild' as const) : false,
     sourcemap: Boolean(process.env.TAURI_ENV_DEBUG),
   },

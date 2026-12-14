@@ -21,7 +21,7 @@ struct RelayJob {
     arguments: Option<Value>,
 }
 
-struct RobloxRelayState {
+pub struct RobloxRelayState {
     bound_port: Option<u16>,
     last_studio_poll_ms: u64,
     pending_jobs: VecDeque<RelayJob>,
