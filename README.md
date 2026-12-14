@@ -223,13 +223,16 @@ npm run tauri:build
 │   │   ├── UpdateNotice.tsx       # Non-blocking in-app release updater toast
 │   │   └── Workbench.tsx          # Streaming prompt thread, tool cards & approval gate
 │   ├── lib/
-│   │   ├── tauri.ts               # Typed Tauri IPC wrappers & browser preview fallbacks
+│   │   ├── tauri.ts               # Typed Tauri IPC wrappers & runtime environment guard
 │   │   ├── updater.ts             # Signed GitHub Releases updater lifecycle
 │   │   ├── useUpdater.ts          # React subscription hook for updater state
 │   │   └── version.ts             # Dependency-free semver parser & comparator
+│   ├── website/
+│   │   ├── PublicWebsite.tsx      # Static public site (TOP/TOS, Security, Privacy, License)
+│   │   └── ThreeStudioCanvas.tsx  # Interactive Three.js 3D architecture & ThreeUI viewport
 │   ├── types.ts                   # Shared TypeScript interfaces & model specs
-│   ├── App.tsx                    # Top-bar studio shell & state orchestration
-│   └── main.tsx                   # React root mount
+│   ├── App.tsx                    # Native desktop shell & state orchestration
+│   └── main.tsx                   # Routes browser visits to PublicWebsite & Tauri to App
 ├── src-tauri/
 │   ├── capabilities/default.json  # Scoped Tauri v2 ACL capabilities (local main window)
 │   ├── icons/                     # Multi-resolution Windows/macOS/PNG app icons
