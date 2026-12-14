@@ -50,6 +50,8 @@ const ShowcaseImage: React.FC<ShowcaseImageProps> = ({
     <img
       src={src}
       alt={alt}
+      loading="lazy"
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}
@@ -184,6 +186,7 @@ export const PublicWebsite: React.FC = () => {
       </header>
 
       {/* Hero + Interactive Three.js / ThreeUI 3D Architecture Viewport */}
+      <main>
       <section
         id="studio-3d"
         className="relative w-full h-[660px] lg:h-[740px] border-b border-[#232834] overflow-hidden bg-[#0B0D11]"
@@ -201,7 +204,7 @@ export const PublicWebsite: React.FC = () => {
         <div className="relative z-10 max-w-7xl mx-auto h-full px-6 pt-10 lg:pt-14 pointer-events-none flex flex-col justify-between">
           <div className="max-w-lg pointer-events-auto space-y-4 bg-[#0B0D11]/85 border border-[#232834] rounded-xl p-6">
             <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-[#9CA3AF]">
-              <span>Windows 10 &amp; 11</span>
+              <span>v0.1.7 · Windows 10 &amp; 11</span>
               <span aria-hidden="true">·</span>
               <span>Tauri v2 &amp; Rust</span>
               <span aria-hidden="true">·</span>
@@ -214,8 +217,8 @@ export const PublicWebsite: React.FC = () => {
 
             <p className="text-sm sm:text-[15px] text-[#D1D5DB] leading-relaxed">
               Run embedded Google AI Studio and Gemini Pro quota pools, stream directly from the
-              Gemini API, and connect Roblox Studio, Godot 4, Unity, and Unreal Engine via local
-              Model Context Protocol bridges.
+              Gemini API with live RPM/TPM quota tracking, and connect Roblox Studio, Godot 4,
+              Unity, and Unreal Engine via local or remote Model Context Protocol bridges.
             </p>
 
             <div className="pt-1 flex flex-wrap items-center gap-3">
@@ -229,10 +232,10 @@ export const PublicWebsite: React.FC = () => {
                 <span>Download Installer (.exe)</span>
               </a>
               <a
-                href="#legal"
+                href="#overview"
                 className="px-4 py-2.5 rounded-lg border border-[#232834] bg-[#12151B] hover:border-[#4F8BFF] text-xs font-medium text-[#E5E7EB] hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
-                Terms, Security &amp; License
+                Explore Features
               </a>
             </div>
           </div>
@@ -353,8 +356,9 @@ export const PublicWebsite: React.FC = () => {
               </h3>
               <p className="text-sm text-[#9CA3AF] leading-relaxed">
                 Streams tokens and reasoning traces across Gemini 4 Hydrogen, Neon, Carbon, and
-                3.5 Flash Lite directly from Rust to Google&apos;s API. Sessions, titles, and system
-                instructions stay locally in Windows AppData.
+                3.5 Flash Lite directly from Rust with API key, OAuth 2.0 PKCE, or Service Account
+                JWT credentials. Search conversations with Ctrl+F, export to Markdown, JSON, or
+                plain text, and monitor live RPM/TPM usage.
               </p>
             </div>
           </article>
@@ -397,9 +401,9 @@ export const PublicWebsite: React.FC = () => {
                 Direct bridges for Roblox Studio, Godot 4, Unity, and Unreal Engine.
               </h2>
               <p className="text-[15px] text-[#9CA3AF] leading-relaxed">
-                Export companion editor scripts right from the app, run a live connection latency
-                probe, and let Gemini inspect scenes or propose edits alongside any custom stdio or
-                HTTP MCP server.
+                Edit, validate, and export companion editor scripts directly from the app, monitor
+                latency sparklines, re-run or copy tool outputs inline, and connect remote HTTPS or
+                local stdio MCP servers with configurable timeouts.
               </p>
               <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-[#D1D5DB] pt-1">
                 <span className="inline-flex items-center gap-1.5">
@@ -454,13 +458,69 @@ export const PublicWebsite: React.FC = () => {
         </div>
       </section>
 
-      {/* Section 03: Trust, Terms (TOP), Security, Privacy Policy & MIT License */}
-      <section id="legal" className="border-t border-[#232834] bg-[#0B0D11] py-20">
+      {/* Section 03: Getting Started & Key Questions */}
+      <section className="border-t border-[#232834] bg-[#0B0D11] py-16">
+        <div className="max-w-7xl mx-auto px-6 space-y-10">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="max-w-2xl space-y-2">
+              <div className="text-xs font-medium text-[#4F8BFF]">03. Quick Start &amp; FAQ</div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                Up and running on Windows 10 &amp; 11 in under a minute.
+              </h2>
+            </div>
+            <a
+              href={RELEASES_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2.5 rounded-lg bg-[#4F8BFF] hover:bg-[#6BA0FF] text-xs font-semibold text-white transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 self-start"
+            >
+              <ArrowDownToLine className="w-4 h-4" />
+              <span>Download Latest Installer (.exe)</span>
+            </a>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <article className="rounded-xl border border-[#232834] bg-[#12151B] p-5 space-y-2">
+              <h3 className="text-sm font-semibold text-white">
+                Can I use my Google AI Pro subscription without API billing?
+              </h3>
+              <p className="text-xs text-[#9CA3AF] leading-relaxed">
+                Yes. Open the embedded AI Studio or Gemini Pro tabs inside G AI Studio and sign in
+                once with shared local Edge WebView2 cookies, or copy your active project brief
+                between quota pools in one click.
+              </p>
+            </article>
+            <article className="rounded-xl border border-[#232834] bg-[#12151B] p-5 space-y-2">
+              <h3 className="text-sm font-semibold text-white">
+                How does Gemini connect to Roblox, Godot 4, Unity, and Unreal?
+              </h3>
+              <p className="text-xs text-[#9CA3AF] leading-relaxed">
+                Each engine preset exports an open-source companion bridge script directly into
+                your project folder with built-in syntax checks and a local Model Context Protocol
+                relay—no external Node or Python server required for Roblox Studio.
+              </p>
+            </article>
+            <article className="rounded-xl border border-[#232834] bg-[#12151B] p-5 space-y-2">
+              <h3 className="text-sm font-semibold text-white">
+                Are updates and credentials verified?
+              </h3>
+              <p className="text-xs text-[#9CA3AF] leading-relaxed">
+                API keys, OAuth tokens, and Service Account JSON keys stay encrypted inside Windows
+                Credential Manager. Every release installer and in-app update is minisign-verified
+                against the committed public key before applying.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 04: Trust, Terms (TOP), Security, Privacy Policy & MIT License */}
+      <section id="legal" className="border-t border-[#232834] bg-[#0E1117] py-20">
         <div className="max-w-7xl mx-auto px-6 space-y-12">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="max-w-2xl space-y-2.5">
               <div className="text-xs font-medium text-[#4F8BFF]">
-                03. Governance, Trust &amp; Legal Documentation
+                04. Governance, Trust &amp; Legal Documentation
               </div>
               <h2 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
                 Terms of Service, Security, Privacy Policy &amp; MIT License
@@ -741,6 +801,7 @@ export const PublicWebsite: React.FC = () => {
           </div>
         </div>
       </section>
+      </main>
 
       {/* Quiet Footer */}
       <footer className="border-t border-[#232834] bg-[#0E1117] py-10">

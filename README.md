@@ -6,18 +6,20 @@
   <img src="public/icon.svg" alt="G AI Studio emblem" width="64" />
 </p>
 
-<h1 align="center">G AI Studio</h1>
+<h1 align="center">G AI Studio — Native Windows App for Google Gemini &amp; Game Engine MCP</h1>
 
 <p align="center">
-  <strong>Native Windows desktop studio for Google Gemini</strong> — embedded AI Studio &amp; Gemini Pro
-  quota pools, direct SSE API workbench, Roblox / Godot 4 / Unity / Unreal Engine MCP bridges,
-  global summon hotkey, and signed in-app auto-updates.
+  <strong>Open-source Windows 10/11 desktop studio for Google Gemini</strong> — embedded AI Studio &amp;
+  Gemini Pro quota pools, Rust SSE API workbench with live quota tracking, Roblox / Godot 4 /
+  Unity / Unreal Engine Model Context Protocol (MCP) bridges, global summon hotkey, and signed
+  in-app auto-updates.
 </p>
 
 <p align="center">
+  <a href="https://zcross091.github.io/G-AI-Studio/"><img alt="Website" src="https://img.shields.io/badge/Website-zcross091.github.io-4F8BFF?logo=googlechrome&logoColor=white" /></a>
+  <a href="https://github.com/Zcross091/G-AI-Studio/releases/latest"><img alt="Download Windows Installer" src="https://img.shields.io/github/v/release/Zcross091/G-AI-Studio?color=16A34A&label=Download%20.exe" /></a>
   <a href="https://github.com/Zcross091/G-AI-Studio/actions/workflows/build-desktop.yml"><img alt="Build Windows Desktop App" src="https://github.com/Zcross091/G-AI-Studio/actions/workflows/build-desktop.yml/badge.svg" /></a>
   <a href="https://github.com/Zcross091/G-AI-Studio/actions/workflows/release-desktop.yml"><img alt="Release Windows Desktop App" src="https://github.com/Zcross091/G-AI-Studio/actions/workflows/release-desktop.yml/badge.svg" /></a>
-  <a href="https://github.com/Zcross091/G-AI-Studio/releases"><img alt="Latest Release" src="https://img.shields.io/github/v/release/Zcross091/G-AI-Studio?color=4F8BFF&label=Release" /></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg" /></a>
   <img alt="Tauri v2" src="https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2021-DEA584?logo=rust&logoColor=white" />
@@ -26,6 +28,8 @@
 </p>
 
 <p align="center">
+  <a href="https://zcross091.github.io/G-AI-Studio/">Live Website</a> ·
+  <a href="https://github.com/Zcross091/G-AI-Studio/releases/latest">Download (.exe)</a> ·
   <a href="#overview">Overview</a> ·
   <a href="#key-capabilities">Capabilities</a> ·
   <a href="#plugins--mcp-game-engine-bridges">Plugins &amp; MCP</a> ·
@@ -33,7 +37,6 @@
   <a href="#screenshots">Screenshots</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#architecture">Architecture</a> ·
-  <a href="#releases--auto-updates">Auto-Updates</a> ·
   <a href="#security">Security</a>
 </p>
 
@@ -52,11 +55,11 @@ Whether you work with your consumer **Google AI Pro** subscription inside the em
 | Area | Capability |
 | --- | --- |
 | **Dual In-App Quota Pools** | Sign in once inside embedded **Google AI Studio** (`aistudio.google.com`) and **Gemini Pro App** (`gemini.google.com`) Edge WebView2 sessions — never opens an external browser. Switch quota pools in one click while copying your active project brief or live engine snapshot. |
-| **Direct Gemini API Workbench** | Native Rust SSE client streaming tokens and reasoning traces across `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, and `gemini-3.5-flash-lite` with configurable thinking depth (`AUTO`, `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`) and per-session system instructions. |
-| **Plugins & MCP Tooling** | Built-in Model Context Protocol (MCP) client supporting **HTTP/SSE JSON-RPC** and local **Stdio** servers (`npx`, `uvx`, `python`, `.exe`) plus one-click companion bridge exporters for **Roblox Studio**, **Godot 4**, **Unity Editor**, and **Unreal Engine 5**. |
+| **Direct Gemini API Workbench** | Native Rust SSE client streaming tokens and reasoning traces across `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, and `gemini-3.5-flash-lite` with configurable thinking depth (`AUTO`, `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`), per-session system instructions, and collapsible tool-call panels with **Copy** / **Re-run** actions. |
+| **Plugins & MCP Tooling** | Built-in Model Context Protocol (MCP) client supporting local & remote **HTTP/SSE JSON-RPC** (`5–300s` timeout) and **Stdio** servers (`npx`, `uvx`, `python`, `.exe`), auto-discovery with latency sparklines, and editable companion bridge templates with syntax validation for **Roblox Studio**, **Godot 4**, **Unity Editor**, and **Unreal Engine 5**. |
 | **Read / Write Approval Gate** | Automatically executes read-only scene inspection tools while pausing mutating/edit tools behind inline **Allow Once**, **Always Allow Tool**, and **Deny** controls. |
-| **Key Custody & Google OAuth** | Stores personal Gemini API keys natively in Windows Credential Manager (OS keyring) and supports optional **Google OAuth 2.0 (PKCE)** loopback flows for Workspace/Cloud Workbench sessions. |
-| **Desktop Ergonomics** | Instant global summon hotkey (`Ctrl+Shift+G`, rebindable), system tray residency, always-on-top pinning, optional Windows login autostart, and local `%APPDATA%` session history with search, rename, and delete. |
+| **Key Custody, OAuth & Quota** | Stores personal Gemini API keys, **Google OAuth 2.0 (PKCE)** tokens, and **Service Account RS256 JWT** keys inside Windows Credential Manager (OS keyring), with credential health probes and live RPM/TPM/token quota tracking. |
+| **Desktop Ergonomics & Export** | Instant global summon hotkey (`Ctrl+Shift+G`), system tray residency, `Ctrl+F` session search, auto-naming with toast confirmation, **Markdown / JSON / Plain Text** export via native Save dialog, and `prefers-color-scheme` dark/light theme detection. |
 | **Signed Auto-Updates** | Checks GitHub Releases at launch with dual semver validation and verifies minisign signatures before upgrading NSIS installs in place. |
 
 ---
@@ -135,7 +138,7 @@ By default, **G AI Studio** enforces **"auto-run reads, ask approval before edit
 
 ### End Users (Windows Installer)
 
-Download the latest signed NSIS installer (`G-AI-Studio_<version>_x64-setup.exe`) from [**GitHub Releases**](https://github.com/Zcross091/G-AI-Studio/releases), run it once, and launch **G AI Studio**:
+Download the latest signed NSIS installer (`G.AI.Studio_<version>_x64-setup.exe`) from [**GitHub Releases**](https://github.com/Zcross091/G-AI-Studio/releases/latest) (or visit the [**G AI Studio Website**](https://zcross091.github.io/G-AI-Studio/)), run it once, and launch **G AI Studio**:
 
 - **No API billing required:** Sign in inside the **AI Studio** or **Gemini Pro** tab using your Google account.
 - **Direct API & MCP tools:** Paste a [Gemini API key](https://aistudio.google.com/apikey) in **Settings** (`Ctrl+,`) or configure your **Google OAuth** Desktop client, then enable engines in **Plugins & MCP**.
@@ -260,8 +263,8 @@ npm run tauri:build
 - **Version Sync** — Keep `"version"` aligned across `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` before tagging:
 
   ```bash
-  git tag v0.1.5
-  git push origin v0.1.5
+  git tag v0.1.7
+  git push origin v0.1.7
   ```
 
 ### How In-App Updates Work
