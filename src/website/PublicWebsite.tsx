@@ -341,7 +341,7 @@ export const PublicWebsite: React.FC = () => {
           <article className="lg:col-span-7 rounded-xl border border-[#232834] bg-[#12151B] overflow-hidden flex flex-col">
             <div className="aspect-[16/10] bg-[#0B0D11] border-b border-[#232834] overflow-hidden">
               <ShowcaseImage
-                src="/showcase/workbench.png"
+                src="./showcase/workbench.png"
                 alt="G AI Studio API Workbench showing streamed Gemini output, reasoning trace, code blocks, and local history"
                 fallbackTitle="Direct API Workbench"
                 className="w-full h-full object-cover object-top"
@@ -362,7 +362,7 @@ export const PublicWebsite: React.FC = () => {
           <article className="lg:col-span-5 rounded-xl border border-[#232834] bg-[#12151B] overflow-hidden flex flex-col">
             <div className="aspect-[16/10] bg-[#0B0D11] border-b border-[#232834] overflow-hidden">
               <ShowcaseImage
-                src="/showcase/embedded-pools.png"
+                src="./showcase/embedded-pools.png"
                 alt="Embedded Google AI Studio and Gemini Pro pools inside the G AI Studio desktop window"
                 fallbackTitle="Dual Quota Pools"
                 className="w-full h-full object-cover object-top"
@@ -426,7 +426,7 @@ export const PublicWebsite: React.FC = () => {
 
             <div className="lg:col-span-6 rounded-xl border border-[#232834] bg-[#12151B] overflow-hidden">
               <ShowcaseImage
-                src="/showcase/plugins-mcp-showcase.jpg"
+                src="./showcase/plugins-mcp-showcase.jpg"
                 alt="G AI Studio Model Context Protocol schematic connecting four game engines"
                 fallbackTitle="MCP Game Engine Hub"
                 className="w-full aspect-video object-cover"
@@ -502,7 +502,7 @@ export const PublicWebsite: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
             <div className="lg:col-span-5 rounded-xl border border-[#232834] bg-[#12151B] overflow-hidden">
               <ShowcaseImage
-                src="/showcase/security-approval-gate.jpg"
+                src="./showcase/security-approval-gate.jpg"
                 alt="G AI Studio read auto-run and edit approval gate safety architecture"
                 fallbackTitle="Read Auto-Run & Edit Approval Gate"
                 className="w-full h-full min-h-[240px] object-cover"

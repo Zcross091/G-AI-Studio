@@ -939,7 +939,7 @@ export const ThreeStudioCanvas: React.FC<ThreeStudioCanvasProps> = ({
     return (
       <div className="w-full h-full relative bg-[#0B0D11] flex items-center justify-center overflow-hidden">
         <img
-          src="/hero-banner.jpg"
+          src="./hero-banner.jpg"
           alt="G AI Studio 3D architecture preview"
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover opacity-80"
