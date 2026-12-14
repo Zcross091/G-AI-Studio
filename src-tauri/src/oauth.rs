@@ -623,7 +623,12 @@ pub async fn get_valid_service_account_token() -> Result<String, String> {
 pub async fn check_credential_health(
     auth_mode: &str,
     gcp_project_id: &str,
+    freellmapi_base_url: &str,
 ) -> Result<CredentialHealthInfo, String> {
+    if auth_mode == "freellmapi" {
+        return crate::gemini::check_freellmapi_health(freellmapi_base_url).await;
+    }
+
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()

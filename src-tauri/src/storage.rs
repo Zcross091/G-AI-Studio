@@ -14,6 +14,7 @@ const KEYRING_SERVICE: &str = "app.gaistudio.desktop";
 const KEYRING_API_KEY_ACCOUNT: &str = "gemini_api_key";
 const KEYRING_OAUTH_ACCOUNT: &str = "google_oauth_credentials";
 const KEYRING_SERVICE_ACCOUNT: &str = "google_service_account_credentials";
+const KEYRING_FREELLMAPI_ACCOUNT: &str = "freellmapi_api_key";
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -405,6 +406,42 @@ pub fn clear_service_account() -> Result<(), String> {
         Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(format!(
             "Failed to clear service account from Windows Credential Manager: {e}"
+        )),
+    }
+}
+
+pub fn has_freellmapi_key() -> bool {
+    read_freellmapi_key().is_some()
+}
+
+pub fn read_freellmapi_key() -> Option<String> {
+    let entry = keyring_entry(KEYRING_FREELLMAPI_ACCOUNT).ok()?;
+    let raw = entry.get_password().ok()?;
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+pub fn save_freellmapi_key(api_key: &str) -> Result<(), String> {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return Err("FreeLLMAPI key cannot be empty.".to_string());
+    }
+    let entry = keyring_entry(KEYRING_FREELLMAPI_ACCOUNT)?;
+    entry
+        .set_password(trimmed)
+        .map_err(|e| format!("Failed to store FreeLLMAPI key in Windows Credential Manager: {e}"))
+}
+
+pub fn clear_freellmapi_key() -> Result<(), String> {
+    let entry = keyring_entry(KEYRING_FREELLMAPI_ACCOUNT)?;
+    match entry.delete_credential() {
+        Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!(
+            "Failed to clear FreeLLMAPI key from Windows Credential Manager: {e}"
         )),
     }
 }

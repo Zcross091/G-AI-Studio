@@ -130,6 +130,14 @@ pub struct CredentialHealthInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FreellmapiModelInfo {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owned_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct AppPreferences {
     pub summon_shortcut: String,
@@ -145,6 +153,10 @@ pub struct AppPreferences {
     pub auth_mode: String,
     pub oauth_client_id: String,
     pub gcp_project_id: String,
+    #[serde(default = "default_freellmapi_base_url")]
+    pub freellmapi_base_url: String,
+    #[serde(default = "default_freellmapi_model")]
+    pub freellmapi_model: String,
     pub studio_mode: String,
     /// Map of saved API keys: id -> entry (name + key + createdAt)
     #[serde(default = "default_empty_keys_map")]
@@ -157,6 +169,14 @@ pub fn default_true() -> bool {
 
 pub fn default_theme() -> String {
     "system".to_string()
+}
+
+pub fn default_freellmapi_base_url() -> String {
+    "http://localhost:3001/v1".to_string()
+}
+
+pub fn default_freellmapi_model() -> String {
+    "auto".to_string()
 }
 
 impl Default for AppPreferences {
@@ -173,6 +193,8 @@ impl Default for AppPreferences {
             auth_mode: "apiKey".to_string(),
             oauth_client_id: String::new(),
             gcp_project_id: String::new(),
+            freellmapi_base_url: default_freellmapi_base_url(),
+            freellmapi_model: default_freellmapi_model(),
             studio_mode: "aistudio".to_string(),
             keys: default_empty_keys_map(),
         }
@@ -353,6 +375,7 @@ pub struct BridgeExportResult {
 #[serde(rename_all = "camelCase")]
 pub struct AppBootstrapState {
     pub has_api_key: bool,
+    pub has_freellmapi_key: bool,
     pub oauth_profile: Option<OAuthProfile>,
     pub service_account: Option<ServiceAccountStatus>,
     pub quota_usage: QuotaUsageSnapshot,

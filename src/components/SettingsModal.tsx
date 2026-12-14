@@ -13,6 +13,7 @@ import {
   LogOut,
   Package,
   RefreshCw,
+  Server,
   ShieldCheck,
   Trash2,
   Upload,
@@ -29,6 +30,7 @@ import {
   type ApiKeyEntry,
   type AppPreferences,
   type CredentialHealthInfo,
+  type FreellmapiModelInfo,
   type GeminiModelId,
   type OAuthProfile,
   type QuotaUsageSnapshot,
@@ -41,6 +43,8 @@ import { listApiKeys } from '../lib/tauri';
 interface SettingsModalProps {
   open: boolean;
   hasApiKey: boolean;
+  hasFreellmapiKey: boolean;
+  freellmapiModels: FreellmapiModelInfo[];
   apiKeys: ApiKeyEntry[];
   oauthProfile: OAuthProfile | null;
   serviceAccount: ServiceAccountStatus | null;
@@ -54,6 +58,9 @@ interface SettingsModalProps {
   onDeleteApiKey: (id: string) => Promise<void>;
   onGetApiKey: (id: string) => Promise<string>;
   onClearApiKey?: () => Promise<void>;
+  onSaveFreellmapiKey: (apiKey: string) => Promise<void>;
+  onClearFreellmapiKey: () => Promise<void>;
+  onFetchFreellmapiModels: (baseUrl: string) => Promise<FreellmapiModelInfo[]>;
   onStartGoogleOAuth: (clientId: string, clientSecret?: string) => Promise<OAuthProfile>;
   onLogoutGoogleOAuth: () => Promise<void>;
   onConnectServiceAccount: (jsonContent: string) => Promise<ServiceAccountStatus>;
@@ -112,6 +119,8 @@ const GoogleMark: React.FC = () => (
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   hasApiKey: _hasApiKey,
+  hasFreellmapiKey,
+  freellmapiModels,
   apiKeys,
   oauthProfile,
   serviceAccount,
@@ -124,6 +133,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDeleteApiKey,
   onGetApiKey,
   onClearApiKey: _onClearApiKey,
+  onSaveFreellmapiKey,
+  onClearFreellmapiKey,
+  onFetchFreellmapiModels,
   onStartGoogleOAuth,
   onLogoutGoogleOAuth,
   onConnectServiceAccount,
@@ -140,14 +152,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [clearingWebSessions, setClearingWebSessions] = useState(false);
   const [webSessionStatus, setWebSessionStatus] = useState<string | null>(null);
 
-  // OAuth PKCE & Service Account state
-  const [oauthTab, setOauthTab] = useState<'pkce' | 'serviceAccount'>('pkce');
+  // OAuth PKCE, Service Account & FreeLLMAPI state
+  const [oauthTab, setOauthTab] = useState<'pkce' | 'serviceAccount' | 'freellmapi'>('pkce');
   const [clientSecretInput, setClientSecretInput] = useState('');
   const [oauthRunning, setOauthRunning] = useState(false);
   const [oauthStatus, setOauthStatus] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [serviceAccountJsonInput, setServiceAccountJsonInput] = useState('');
   const [saRunning, setSaRunning] = useState(false);
+  const [freellmapiKeyInput, setFreellmapiKeyInput] = useState('');
+  const [showFreellmapiKey, setShowFreellmapiKey] = useState(false);
+  const [freellmapiSavingKey, setFreellmapiSavingKey] = useState(false);
+  const [freellmapiFetching, setFreellmapiFetching] = useState(false);
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [healthInfo, setHealthInfo] = useState<CredentialHealthInfo | null>(null);
 
@@ -182,7 +198,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setOauthStatus(null);
       setOauthError(null);
       setHealthInfo(null);
-      setOauthTab(preferences.authMode === 'serviceAccount' ? 'serviceAccount' : 'pkce');
+      setFreellmapiKeyInput('');
+      setOauthTab(
+        preferences.authMode === 'freellmapi'
+          ? 'freellmapi'
+          : preferences.authMode === 'serviceAccount'
+            ? 'serviceAccount'
+            : 'pkce',
+      );
       setRecordingShortcut(false);
     }
   }, [open, preferences]);
@@ -287,6 +310,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
     } finally {
       setCheckingHealth(false);
+    }
+  };
+
+  const handleSaveFreellmapiKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!freellmapiKeyInput.trim()) return;
+    setFreellmapiSavingKey(true);
+    setOauthError(null);
+    setOauthStatus(null);
+    try {
+      await onSaveFreellmapiKey(freellmapiKeyInput.trim());
+      setFreellmapiKeyInput('');
+      setOauthStatus('Saved FreeLLMAPI bearer key to Windows Credential Manager.');
+    } catch (err) {
+      setOauthError(err instanceof Error ? err.message : 'Failed to save FreeLLMAPI key.');
+    } finally {
+      setFreellmapiSavingKey(false);
+    }
+  };
+
+  const handleClearFreellmapiKey = async () => {
+    setFreellmapiSavingKey(true);
+    setOauthError(null);
+    setOauthStatus(null);
+    try {
+      await onClearFreellmapiKey();
+      setOauthStatus('Cleared FreeLLMAPI bearer key from Windows Credential Manager.');
+    } catch (err) {
+      setOauthError(err instanceof Error ? err.message : 'Failed to clear FreeLLMAPI key.');
+    } finally {
+      setFreellmapiSavingKey(false);
+    }
+  };
+
+  const handleFetchFreellmapiModels = async () => {
+    setFreellmapiFetching(true);
+    setOauthError(null);
+    setOauthStatus(null);
+    try {
+      const models = await onFetchFreellmapiModels(draftPrefs.freellmapiBaseUrl);
+      setOauthStatus(
+        `Connected to FreeLLMAPI gateway (${models.length} model${models.length === 1 ? '' : 's'} discovered).`,
+      );
+    } catch (err) {
+      setOauthError(err instanceof Error ? err.message : 'Failed to fetch FreeLLMAPI models.');
+    } finally {
+      setFreellmapiFetching(false);
     }
   };
 
@@ -464,7 +534,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-white">
                 <UserCheck className="w-3.5 h-3.5 text-[#4F8BFF]" />
-                <span>Google OAuth &amp; Service Account (API Workbench)</span>
+                <span>Workbench Providers — OAuth, Service Account &amp; FreeLLMAPI</span>
               </div>
 
               <select
@@ -481,6 +551,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <option value="apiKey">Use API Key</option>
                 <option value="oauth">Use Google OAuth Token</option>
                 <option value="serviceAccount">Use Service Account</option>
+                <option value="freellmapi">Use FreeLLMAPI Gateway</option>
               </select>
             </div>
 
@@ -509,6 +580,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     <FileKey2 className="w-3 h-3" />
                     <span>Service Account JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOauthTab('freellmapi')}
+                    className={`h-7 px-2.5 rounded text-[11px] font-medium cursor-pointer inline-flex items-center gap-1.5 ${
+                      oauthTab === 'freellmapi'
+                        ? 'bg-[#181C24] text-white'
+                        : 'text-[#9CA3AF] hover:text-white'
+                    }`}
+                  >
+                    <Server className="w-3 h-3" />
+                    <span>FreeLLMAPI</span>
                   </button>
                 </div>
 
@@ -619,7 +702,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </form>
                   )}
                 </>
-              ) : (
+              ) : oauthTab === 'serviceAccount' ? (
                 <div className="space-y-2.5">
                   <p className="text-xs text-[#9CA3AF] leading-relaxed">
                     Sign RS256 OAuth assertions locally using a Google Cloud Service Account JSON key
@@ -685,7 +768,184 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </form>
                   )}
                 </div>
-              )}
+              ) : oauthTab === 'freellmapi' ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-[#9CA3AF] leading-relaxed">
+                    Connect to a local or self-hosted{' '}
+                    <span className="text-[#F3F4F6] font-medium">FreeLLMAPI</span> OpenAI-compatible
+                    gateway for automatic multi-provider free-tier failover (Groq, Cerebras, OpenRouter,
+                    Gemini, Mistral, DeepSeek, and more) with full streaming and MCP tool calling.
+                  </p>
+
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-[11px] text-[#9CA3AF]">
+                        Gateway Base URL (OpenAI v1)
+                      </label>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftPrefs((prev) => ({
+                              ...prev,
+                              freellmapiBaseUrl: 'http://localhost:3001/v1',
+                            }))
+                          }
+                          className="h-6 px-2 rounded border border-[#232834] bg-[#12151B] hover:border-[#4F8BFF] font-mono text-[10.5px] text-[#9CA3AF] hover:text-white cursor-pointer"
+                        >
+                          Server :3001
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftPrefs((prev) => ({
+                              ...prev,
+                              freellmapiBaseUrl: 'http://localhost:31415/v1',
+                            }))
+                          }
+                          className="h-6 px-2 rounded border border-[#232834] bg-[#12151B] hover:border-[#4F8BFF] font-mono text-[10.5px] text-[#9CA3AF] hover:text-white cursor-pointer"
+                        >
+                          Desktop :31415
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={draftPrefs.freellmapiBaseUrl}
+                        onChange={(e) =>
+                          setDraftPrefs((prev) => ({
+                            ...prev,
+                            freellmapiBaseUrl: e.target.value,
+                          }))
+                        }
+                        placeholder="http://localhost:3001/v1"
+                        className="flex-1 h-8 px-2.5 rounded-md bg-[#12151B] border border-[#232834] font-mono text-xs text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
+                      />
+                      <button
+                        type="button"
+                        disabled={freellmapiFetching || !isDesktop || !draftPrefs.freellmapiBaseUrl.trim()}
+                        onClick={() => void handleFetchFreellmapiModels()}
+                        className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-[#232834] bg-[#181C24] hover:border-[#4F8BFF] disabled:opacity-45 text-xs text-[#E5E7EB] whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${freellmapiFetching ? 'animate-spin' : ''}`} />
+                        <span>{freellmapiFetching ? 'Fetching...' : 'Fetch Models'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[11px] text-[#9CA3AF]">
+                      Default FreeLLMAPI Model
+                    </label>
+                    <select
+                      aria-label="Default FreeLLMAPI Model"
+                      value={draftPrefs.freellmapiModel || 'auto'}
+                      onChange={(e) =>
+                        setDraftPrefs((prev) => ({
+                          ...prev,
+                          freellmapiModel: e.target.value,
+                        }))
+                      }
+                      className="w-full h-8 px-2.5 rounded-md bg-[#12151B] border border-[#232834] font-mono text-xs text-white focus:outline-none focus:border-[#4F8BFF]"
+                    >
+                      {!freellmapiModels.some((m) => m.id === 'auto') && (
+                        <option value="auto">auto — FreeLLMAPI Smart Router</option>
+                      )}
+                      {freellmapiModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.id}
+                          {m.ownedBy ? ` (${m.ownedBy})` : ''}
+                        </option>
+                      ))}
+                      {draftPrefs.freellmapiModel &&
+                        draftPrefs.freellmapiModel !== 'auto' &&
+                        !freellmapiModels.some((m) => m.id === draftPrefs.freellmapiModel) && (
+                          <option value={draftPrefs.freellmapiModel}>
+                            {draftPrefs.freellmapiModel}
+                          </option>
+                        )}
+                    </select>
+                  </div>
+
+                  <form onSubmit={handleSaveFreellmapiKey} className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] text-[#9CA3AF]">
+                        Bearer API Key (optional for localhost gateways)
+                      </label>
+                      <span
+                        className={`text-[10.5px] font-mono ${
+                          hasFreellmapiKey ? 'text-[#16A34A]' : 'text-[#6B7280]'
+                        }`}
+                      >
+                        {hasFreellmapiKey ? 'Saved in Credential Manager' : 'Not set'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <input
+                          type={showFreellmapiKey ? 'text' : 'password'}
+                          value={freellmapiKeyInput}
+                          onChange={(e) => setFreellmapiKeyInput(e.target.value)}
+                          placeholder={
+                            hasFreellmapiKey
+                              ? 'Stored in Windows Credential Manager — enter to replace'
+                              : 'fll_... (optional if local auth is disabled)'
+                          }
+                          className="w-full h-8 pl-2.5 pr-8 rounded-md bg-[#12151B] border border-[#232834] font-mono text-xs text-white placeholder-[#6B7280] focus:outline-none focus:border-[#4F8BFF]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowFreellmapiKey((s) => !s)}
+                          aria-label={showFreellmapiKey ? 'Hide FreeLLMAPI key' : 'Show FreeLLMAPI key'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-white cursor-pointer"
+                        >
+                          {showFreellmapiKey ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={freellmapiSavingKey || !isDesktop || !freellmapiKeyInput.trim()}
+                        className="h-8 px-3 rounded-md bg-[#4F8BFF] hover:bg-[#6BA0FF] disabled:opacity-45 text-xs font-medium text-white whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Save Key
+                      </button>
+                      {hasFreellmapiKey && (
+                        <button
+                          type="button"
+                          disabled={freellmapiSavingKey || !isDesktop}
+                          onClick={() => void handleClearFreellmapiKey()}
+                          className="h-8 px-2.5 rounded-md border border-[#232834] bg-[#181C24] text-xs text-[#9CA3AF] hover:text-[#DC2626] hover:border-[#DC2626] whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </form>
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] text-[#6B7280]">
+                      Click Save Settings below to persist gateway URL &amp; model changes.
+                    </span>
+                    {draftPrefs.authMode !== 'freellmapi' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftPrefs((prev) => ({ ...prev, authMode: 'freellmapi' }))
+                        }
+                        className="h-7 px-2.5 rounded-md border border-[#4F8BFF]/60 bg-[#4F8BFF]/15 text-[11px] font-medium text-white hover:bg-[#4F8BFF]/25 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Set as Active Provider
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : null}
 
               {oauthStatus && (
                 <div className="flex items-center gap-1.5 text-xs text-[#16A34A]">

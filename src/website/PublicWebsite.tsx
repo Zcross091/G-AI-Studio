@@ -11,6 +11,7 @@ import {
   Layers,
   Lock,
   Scale,
+  Server,
   ShieldCheck,
 } from 'lucide-react';
 import { STUDIO_NODES, ThreeStudioCanvas, type StudioNodeId } from './ThreeStudioCanvas';
@@ -158,6 +159,12 @@ export const PublicWebsite: React.FC = () => {
               Engine MCP
             </a>
             <a
+              href="#freellmapi"
+              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              FreeLLMAPI
+            </a>
+            <a
               href="#security"
               onClick={() => setActiveLegalTab('security')}
               className="hover:text-white transition-colors whitespace-nowrap shrink-0"
@@ -217,8 +224,9 @@ export const PublicWebsite: React.FC = () => {
 
             <p className="text-sm sm:text-[15px] text-[#D1D5DB] leading-relaxed">
               Run embedded Google AI Studio and Gemini Pro quota pools, stream directly from the
-              Gemini API with live RPM/TPM quota tracking, and connect Roblox Studio, Godot 4,
-              Unity, and Unreal Engine via local or remote Model Context Protocol bridges.
+              Gemini API or a self-hosted FreeLLMAPI multi-provider gateway with live RPM/TPM
+              tracking, and connect Roblox Studio, Godot 4, Unity, and Unreal Engine via Model
+              Context Protocol bridges.
             </p>
 
             <div className="pt-1 flex flex-wrap items-center gap-3">
@@ -352,13 +360,13 @@ export const PublicWebsite: React.FC = () => {
             </div>
             <div className="p-6 space-y-2">
               <h3 className="font-display text-lg font-semibold text-white">
-                Direct Gemini SSE Workbench
+                Direct Gemini &amp; FreeLLMAPI SSE Workbench
               </h3>
               <p className="text-sm text-[#9CA3AF] leading-relaxed">
                 Streams tokens and reasoning traces across Gemini 4 Hydrogen, Neon, Carbon, and
-                3.5 Flash Lite directly from Rust with API key, OAuth 2.0 PKCE, or Service Account
-                JWT credentials. Search conversations with Ctrl+F, export to Markdown, JSON, or
-                plain text, and monitor live RPM/TPM usage.
+                3.5 Flash Lite or any FreeLLMAPI OpenAI-compatible gateway (`auto` failover routing)
+                using API keys, OAuth 2.0 PKCE, or Service Account JWT credentials with live
+                RPM/TPM usage and Markdown/JSON/Text export.
               </p>
             </div>
           </article>
@@ -458,12 +466,81 @@ export const PublicWebsite: React.FC = () => {
         </div>
       </section>
 
-      {/* Section 03: Getting Started & Key Questions */}
-      <section className="border-t border-[#232834] bg-[#0B0D11] py-16">
+      {/* Section 03: FreeLLMAPI OpenAI-Compatible Multi-Provider Gateway */}
+      <section
+        id="freellmapi"
+        className="border-t border-[#232834] bg-[#0B0D11] py-20"
+      >
+        <div className="max-w-7xl mx-auto px-6 space-y-10">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-6 rounded-xl border border-[#232834] bg-[#12151B] overflow-hidden">
+              <ShowcaseImage
+                src="./showcase/freellmapi-gateway.jpg"
+                alt="G AI Studio connecting to a local FreeLLMAPI gateway with automatic failover across multiple free-tier LLM providers"
+                fallbackTitle="FreeLLMAPI Multi-Provider Gateway"
+                className="w-full aspect-video object-cover"
+              />
+            </div>
+
+            <div className="lg:col-span-6 space-y-4">
+              <div className="text-xs font-medium text-[#16A34A]">
+                03. FreeLLMAPI Gateway (OpenAI-Compatible)
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                Pool free-tier quotas with automatic failover and full MCP tool calling.
+              </h2>
+              <p className="text-[15px] text-[#9CA3AF] leading-relaxed">
+                Point API Workbench at a self-hosted FreeLLMAPI server (
+                <code className="font-mono text-xs text-[#D1D5DB]">localhost:3001/v1</code>) or
+                FreeLLMAPI Desktop App (
+                <code className="font-mono text-xs text-[#D1D5DB]">localhost:31415/v1</code>). Use
+                the <code className="font-mono text-xs text-[#D1D5DB]">auto</code> smart router to
+                fail over automatically across Google AI Studio, Groq, Cerebras, and Mistral when
+                rate limits hit—while keeping your exact same Roblox, Godot 4, Unity, and Unreal
+                MCP bridges and edit approval cards.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs">
+                <div className="rounded-lg border border-[#232834] bg-[#12151B] p-3.5 space-y-1">
+                  <div className="font-semibold text-white inline-flex items-center gap-1.5">
+                    <Server className="w-3.5 h-3.5 text-[#16A34A]" />
+                    <span>Auto Failover</span>
+                  </div>
+                  <p className="text-[#9CA3AF]">
+                    Smart <code className="font-mono text-[#D1D5DB]">auto</code> model &amp; live{' '}
+                    <code className="font-mono text-[#D1D5DB]">/models</code> catalog discovery.
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#232834] bg-[#12151B] p-3.5 space-y-1">
+                  <div className="font-semibold text-white inline-flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-[#4F8BFF]" />
+                    <span>Keyring Custody</span>
+                  </div>
+                  <p className="text-[#9CA3AF]">
+                    Optional Bearer keys saved in Windows Credential Manager, never plaintext.
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#232834] bg-[#12151B] p-3.5 space-y-1">
+                  <div className="font-semibold text-white inline-flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#4F8BFF]" />
+                    <span>Full MCP Tools</span>
+                  </div>
+                  <p className="text-[#9CA3AF]">
+                    Streams reasoning traces and OpenAI tool calls through the same safety gate.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 04: Getting Started & Key Questions */}
+      <section className="border-t border-[#232834] bg-[#0E1117] py-16">
         <div className="max-w-7xl mx-auto px-6 space-y-10">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="max-w-2xl space-y-2">
-              <div className="text-xs font-medium text-[#4F8BFF]">03. Quick Start &amp; FAQ</div>
+              <div className="text-xs font-medium text-[#4F8BFF]">04. Quick Start &amp; FAQ</div>
               <h2 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
                 Up and running on Windows 10 &amp; 11 in under a minute.
               </h2>
@@ -482,12 +559,12 @@ export const PublicWebsite: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             <article className="rounded-xl border border-[#232834] bg-[#12151B] p-5 space-y-2">
               <h3 className="text-sm font-semibold text-white">
-                Can I use my Google AI Pro subscription without API billing?
+                Can I use Google AI Pro or FreeLLMAPI without API billing?
               </h3>
               <p className="text-xs text-[#9CA3AF] leading-relaxed">
-                Yes. Open the embedded AI Studio or Gemini Pro tabs inside G AI Studio and sign in
-                once with shared local Edge WebView2 cookies, or copy your active project brief
-                between quota pools in one click.
+                Yes. Sign in inside the embedded AI Studio or Gemini Pro tabs with shared Edge
+                WebView2 cookies, or point API Workbench at your local FreeLLMAPI gateway to pool
+                free-tier quotas across providers automatically.
               </p>
             </article>
             <article className="rounded-xl border border-[#232834] bg-[#12151B] p-5 space-y-2">
@@ -505,22 +582,22 @@ export const PublicWebsite: React.FC = () => {
                 Are updates and credentials verified?
               </h3>
               <p className="text-xs text-[#9CA3AF] leading-relaxed">
-                API keys, OAuth tokens, and Service Account JSON keys stay encrypted inside Windows
-                Credential Manager. Every release installer and in-app update is minisign-verified
-                against the committed public key before applying.
+                Gemini keys, FreeLLMAPI Bearer keys, OAuth tokens, and Service Account JSON keys
+                stay encrypted inside Windows Credential Manager. Every release installer and
+                in-app update is minisign-verified against the committed public key before applying.
               </p>
             </article>
           </div>
         </div>
       </section>
 
-      {/* Section 04: Trust, Terms (TOP), Security, Privacy Policy & MIT License */}
-      <section id="legal" className="border-t border-[#232834] bg-[#0E1117] py-20">
+      {/* Section 05: Trust, Terms (TOP), Security, Privacy Policy & MIT License */}
+      <section id="legal" className="border-t border-[#232834] bg-[#0B0D11] py-20">
         <div className="max-w-7xl mx-auto px-6 space-y-12">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="max-w-2xl space-y-2.5">
               <div className="text-xs font-medium text-[#4F8BFF]">
-                04. Governance, Trust &amp; Legal Documentation
+                05. Governance, Trust &amp; Legal Documentation
               </div>
               <h2 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
                 Terms of Service, Security, Privacy Policy &amp; MIT License
@@ -685,9 +762,11 @@ export const PublicWebsite: React.FC = () => {
               <div className="space-y-3 text-xs sm:text-[13px] text-[#D1D5DB] leading-relaxed">
                 <p>
                   <strong className="text-white">Credential Custody:</strong> Personal Gemini API
-                  keys and OAuth tokens are stored exclusively inside Windows Credential Manager
-                  via the native Rust keyring crate and transmitted strictly over TLS to{' '}
-                  <code className="font-mono text-[#93C5FD]">generativelanguage.googleapis.com</code>.
+                  keys, FreeLLMAPI Bearer keys, OAuth tokens, and Service Account keys are stored
+                  exclusively inside Windows Credential Manager via the native Rust keyring crate
+                  and sent only to{' '}
+                  <code className="font-mono text-[#93C5FD]">generativelanguage.googleapis.com</code>{' '}
+                  or your explicitly configured FreeLLMAPI gateway URL.
                 </p>
                 <p>
                   <strong className="text-white">Tauri v2 Scoped Capabilities &amp; CSP:</strong>{' '}

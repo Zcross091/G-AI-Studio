@@ -12,6 +12,7 @@ import {
   Loader2,
   Plug,
   RotateCcw,
+  Server,
   ShieldAlert,
   SlidersHorizontal,
   Square,
@@ -21,7 +22,7 @@ import {
 import {
   GEMINI_MODELS,
   getModelSpec,
-  type GeminiModelId,
+  type FreellmapiModelInfo,
   type McpServerConfig,
   type OAuthProfile,
   type QuotaUsageSnapshot,
@@ -31,6 +32,7 @@ import {
   type ThinkingLevelOption,
   type ToolApprovalDecision,
   type ToolCallRecord,
+  type WorkbenchAuthMode,
 } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -38,7 +40,11 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 interface WorkbenchProps {
   session: Session;
   isStreaming: boolean;
+  authMode: WorkbenchAuthMode;
   hasApiKey: boolean;
+  hasFreellmapiKey: boolean;
+  freellmapiBaseUrl: string;
+  freellmapiModels: FreellmapiModelInfo[];
   oauthProfile: OAuthProfile | null;
   serviceAccount: ServiceAccountStatus | null;
   quotaUsage: QuotaUsageSnapshot;
@@ -52,7 +58,7 @@ interface WorkbenchProps {
   onRerunToolCall: (turnId: string, toolCall: ToolCallRecord) => Promise<void>;
   onOpenSettings: () => void;
   onSwitchToEmbedded: (pool: 'aistudio' | 'gemini') => void;
-  onChangeModel: (model: GeminiModelId) => void;
+  onChangeModel: (model: string) => void;
   onChangeThinkingLevel: (level: ThinkingLevelOption) => void;
   onChangeSystemInstruction: (text: string) => void;
   onSendPrompt: (promptText: string) => void;
@@ -84,7 +90,11 @@ function summarizeToolCallOutcome(tc: ToolCallRecord): string | null {
 export const Workbench: React.FC<WorkbenchProps> = ({
   session,
   isStreaming,
+  authMode,
   hasApiKey,
+  hasFreellmapiKey,
+  freellmapiBaseUrl,
+  freellmapiModels,
   oauthProfile,
   serviceAccount,
   quotaUsage,
@@ -116,12 +126,33 @@ export const Workbench: React.FC<WorkbenchProps> = ({
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const isFreellmapi = authMode === 'freellmapi';
   const modelSpec = getModelSpec(session.model);
   const activeThinking: ThinkingLevelOption =
     session.thinkingLevel && modelSpec.supportedThinking.includes(session.thinkingLevel)
       ? session.thinkingLevel
       : 'AUTO';
-  const hasWorkbenchCredential = hasApiKey || oauthProfile !== null || serviceAccount !== null;
+  const hasWorkbenchCredential = isFreellmapi
+    ? freellmapiBaseUrl.trim().length > 0 || hasFreellmapiKey
+    : hasApiKey || oauthProfile !== null || serviceAccount !== null;
+  const freellmapiSelectOptions: FreellmapiModelInfo[] = (() => {
+    const map = new Map<string, FreellmapiModelInfo>();
+    map.set('auto', { id: 'auto', ownedBy: 'FreeLLMAPI Smart Router' });
+    for (const m of freellmapiModels) {
+      if (!map.has(m.id)) map.set(m.id, m);
+    }
+    if (session.model && !map.has(session.model)) {
+      map.set(session.model, { id: session.model, ownedBy: 'Custom' });
+    }
+    return Array.from(map.values());
+  })();
+  const freellmapiHost = (() => {
+    try {
+      return new URL(freellmapiBaseUrl).host;
+    } catch {
+      return freellmapiBaseUrl || 'localhost:3001';
+    }
+  })();
 
   useEffect(() => {
     setSystemOpen(session.systemInstruction.trim().length > 0);
@@ -172,33 +203,61 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     <div className="flex-1 min-h-0 flex flex-col bg-[#0B0D11]">
       {/* Workbench Model, Thinking & System Instruction Strip */}
       <div className="h-11 shrink-0 px-3.5 border-b border-[#232834] bg-[#12151B] flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <select
-            aria-label="Gemini Model"
-            value={session.model}
-            onChange={(e) => onChangeModel(e.target.value as GeminiModelId)}
-            className="h-7 px-2.5 rounded-md bg-[#0B0D11] border border-[#232834] text-xs font-medium text-[#F3F4F6] focus:outline-none focus:border-[#4F8BFF] cursor-pointer"
-          >
-            {GEMINI_MODELS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
+        <div className="flex items-center gap-2 min-w-0">
+          {isFreellmapi ? (
+            <>
+              <select
+                aria-label="FreeLLMAPI Model"
+                value={session.model || 'auto'}
+                onChange={(e) => onChangeModel(e.target.value)}
+                className="h-7 px-2.5 max-w-[240px] rounded-md bg-[#0B0D11] border border-[#232834] font-mono text-xs font-medium text-[#F3F4F6] focus:outline-none focus:border-[#4F8BFF] cursor-pointer"
+              >
+                {freellmapiSelectOptions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.id === 'auto' ? 'auto · Smart Router' : m.id}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                title={`FreeLLMAPI gateway at ${freellmapiBaseUrl} — click to configure`}
+                className="h-7 px-2 inline-flex items-center gap-1.5 rounded-md bg-[#0B0D11] border border-[#232834] hover:border-[#4F8BFF] font-mono text-[11px] text-[#9CA3AF] hover:text-white whitespace-nowrap cursor-pointer"
+              >
+                <Server className="w-3 h-3 text-[#16A34A]" />
+                <span className="hidden sm:inline">FreeLLMAPI · {freellmapiHost}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <select
+                aria-label="Gemini Model"
+                value={modelSpec.id}
+                onChange={(e) => onChangeModel(e.target.value)}
+                className="h-7 px-2.5 rounded-md bg-[#0B0D11] border border-[#232834] text-xs font-medium text-[#F3F4F6] focus:outline-none focus:border-[#4F8BFF] cursor-pointer"
+              >
+                {GEMINI_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
 
-          <select
-            aria-label="Thinking Depth"
-            value={activeThinking}
-            onChange={(e) => onChangeThinkingLevel(e.target.value as ThinkingLevelOption)}
-            className="h-7 px-2 rounded-md bg-[#0B0D11] border border-[#232834] font-mono text-[11px] text-[#9CA3AF] focus:outline-none focus:border-[#4F8BFF] cursor-pointer"
-            title="Reasoning Depth"
-          >
-            {modelSpec.supportedThinking.map((lvl) => (
-              <option key={lvl} value={lvl}>
-                {lvl === 'AUTO' ? 'Thinking: Auto' : `Thinking: ${lvl}`}
-              </option>
-            ))}
-          </select>
+              <select
+                aria-label="Thinking Depth"
+                value={activeThinking}
+                onChange={(e) => onChangeThinkingLevel(e.target.value as ThinkingLevelOption)}
+                className="h-7 px-2 rounded-md bg-[#0B0D11] border border-[#232834] font-mono text-[11px] text-[#9CA3AF] focus:outline-none focus:border-[#4F8BFF] cursor-pointer"
+                title="Reasoning Depth"
+              >
+                {modelSpec.supportedThinking.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl === 'AUTO' ? 'Thinking: Auto' : `Thinking: ${lvl}`}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -364,8 +423,9 @@ export const Workbench: React.FC<WorkbenchProps> = ({
                   </h1>
                 </div>
                 <p className="text-sm text-[#9CA3AF] max-w-xl">
-                  {modelSpec.summary}. Prompts, system instructions, and history stay local on your
-                  PC.
+                  {isFreellmapi
+                    ? `Streaming through FreeLLMAPI (${freellmapiHost}) with automatic multi-provider failover and MCP tool support. Prompts and history stay local on your PC.`
+                    : `${modelSpec.summary}. Prompts, system instructions, and history stay local on your PC.`}
                 </p>
               </div>
 
@@ -713,16 +773,22 @@ export const Workbench: React.FC<WorkbenchProps> = ({
                   handleSubmit();
                 }
               }}
-              placeholder="Ask Gemini... (Enter to send, Shift+Enter for new line)"
+              placeholder={
+                isFreellmapi
+                  ? 'Ask via FreeLLMAPI... (Enter to send, Shift+Enter for new line)'
+                  : 'Ask Gemini... (Enter to send, Shift+Enter for new line)'
+              }
               className="w-full bg-transparent text-[13.5px] text-[#F3F4F6] placeholder-[#6B7280] resize-none focus:outline-none leading-relaxed"
             />
 
             <div className="pt-2 flex items-center justify-between gap-2 border-t border-[#232834]/70 mt-1">
               <div className="text-[11px] font-mono text-[#6B7280] truncate tabular-nums">
-                {modelSpec.id}
-                {oauthProfile
+                {isFreellmapi
+                  ? `${session.model || 'auto'} · FreeLLMAPI (${freellmapiHost})`
+                  : modelSpec.id}
+                {!isFreellmapi && oauthProfile
                   ? ` · ${oauthProfile.email}`
-                  : serviceAccount
+                  : !isFreellmapi && serviceAccount
                     ? ` · ${serviceAccount.clientEmail}`
                     : ''}
                 {session.systemInstruction.trim() ? ' · system instruction active' : ''}

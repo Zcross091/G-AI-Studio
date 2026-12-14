@@ -14,6 +14,7 @@ import {
   type BridgeValidationResult,
   type CredentialHealthInfo,
   type EmbeddedPool,
+  type FreellmapiModelInfo,
   type GeminiStreamEvent,
   type McpPresetKind,
   type McpServerConfig,
@@ -116,6 +117,7 @@ function loadPreviewMcpServers(): McpServerConfig[] {
 function getPreviewBootstrapState(): AppBootstrapState {
   return {
     hasApiKey: false,
+    hasFreellmapiKey: false,
     oauthProfile: null,
     preferences: loadPreviewPreferences(),
     sessions: loadPreviewSessions(),
@@ -520,6 +522,29 @@ export async function getApiKey(id: string): Promise<string> {
     throw new Error('Windows Credential Manager is only available inside the compiled Windows desktop app.');
   }
   return invoke<string>('get_api_key', { id });
+}
+
+export async function setFreellmapiKey(apiKey: string): Promise<void> {
+  if (!isTauriDesktop()) {
+    throw new Error(
+      'Windows Credential Manager is only available inside the compiled Windows desktop app.',
+    );
+  }
+  await invoke('set_freellmapi_key', { apiKey });
+}
+
+export async function clearFreellmapiKey(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  await invoke('clear_freellmapi_key');
+}
+
+export async function fetchFreellmapiModels(baseUrl: string): Promise<FreellmapiModelInfo[]> {
+  if (!isTauriDesktop()) {
+    throw new Error(
+      'Probing local or remote FreeLLMAPI gateways runs inside the compiled Windows desktop app.',
+    );
+  }
+  return invoke<FreellmapiModelInfo[]>('fetch_freellmapi_models', { baseUrl });
 }
 
 export async function startGoogleOAuth(

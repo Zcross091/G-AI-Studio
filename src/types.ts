@@ -12,7 +12,7 @@ export type ThinkingLevelOption =
   | 'HIGH'
   | 'XHIGH';
 
-export type WorkbenchAuthMode = 'apiKey' | 'oauth' | 'serviceAccount';
+export type WorkbenchAuthMode = 'apiKey' | 'oauth' | 'serviceAccount' | 'freellmapi';
 export type ThemeMode = 'system' | 'dark' | 'light';
 export type EmbeddedPool = 'aistudio' | 'gemini';
 export type StudioMode = EmbeddedPool | 'workbench' | 'plugins';
@@ -89,7 +89,7 @@ export interface MessageTurn {
 export interface Session {
   id: string;
   title: string;
-  model: GeminiModelId;
+  model: string;
   thinkingLevel?: ThinkingLevelOption;
   systemInstruction: string;
   createdAt: number;
@@ -144,6 +144,11 @@ export interface CredentialHealthInfo {
   accountLabel?: string | null;
 }
 
+export interface FreellmapiModelInfo {
+  id: string;
+  ownedBy?: string | null;
+}
+
 export interface ApiKeyEntry {
   id: string;
   name: string;
@@ -163,6 +168,8 @@ export interface AppPreferences {
   authMode: WorkbenchAuthMode;
   oauthClientId: string;
   gcpProjectId: string;
+  freellmapiBaseUrl: string;
+  freellmapiModel: string;
   studioMode: StudioMode;
   keys: Record<string, ApiKeyEntry>;
 }
@@ -179,6 +186,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   authMode: 'apiKey',
   oauthClientId: '',
   gcpProjectId: '',
+  freellmapiBaseUrl: 'http://localhost:3001/v1',
+  freellmapiModel: 'auto',
   studioMode: 'aistudio',
   keys: {},
 };
@@ -347,6 +356,7 @@ export interface BridgeExportResult {
 
 export interface AppBootstrapState {
   hasApiKey: boolean;
+  hasFreellmapiKey?: boolean;
   oauthProfile?: OAuthProfile | null;
   serviceAccount?: ServiceAccountStatus | null;
   quotaUsage?: QuotaUsageSnapshot;

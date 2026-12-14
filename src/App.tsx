@@ -12,11 +12,13 @@ import {
   checkCredentialHealth,
   clearApiKey,
   clearEmbeddedSessions,
+  clearFreellmapiKey,
   connectServiceAccount,
   deleteApiKey,
   disconnectServiceAccount,
   exportSession,
   fetchEngineSnapshot,
+  fetchFreellmapiModels,
   getApiKey,
   getBootstrapState,
   isTauriDesktop,
@@ -36,6 +38,7 @@ import {
   savePreferences,
   saveSessions,
   setApiKey,
+  setFreellmapiKey,
   startGeminiStream,
   startGoogleOAuth,
   testMcpServer,
@@ -46,11 +49,12 @@ import {
   DEFAULT_MCP_PRESETS,
   DEFAULT_PREFERENCES,
   DEFAULT_QUOTA_USAGE,
+  GEMINI_MODELS,
   getModelSpec,
   type ApiKeyEntry,
   type AppPreferences,
   type EmbeddedPool,
-  type GeminiModelId,
+  type FreellmapiModelInfo,
   type McpServerConfig,
   type MessageTurn,
   type OAuthProfile,
@@ -71,7 +75,7 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function createEmptySession(model: GeminiModelId = 'gemini-4-hydrogen'): Session {
+function createEmptySession(model = 'gemini-4-hydrogen'): Session {
   const now = Date.now();
   return {
     id: makeId('sess'),
@@ -142,6 +146,10 @@ export default function App() {
   const updater = useUpdater();
   const [hydrated, setHydrated] = useState(false);
   const [hasApiKey, setHasApiKey] = useState(false);
+  const [hasFreellmapiKey, setHasFreellmapiKey] = useState(false);
+  const [freellmapiModels, setFreellmapiModels] = useState<FreellmapiModelInfo[]>([
+    { id: 'auto', ownedBy: 'FreeLLMAPI Smart Router' },
+  ]);
   const [apiKeys, setApiKeys] = useState<ApiKeyEntry[]>([]);
   const [oauthProfile, setOauthProfile] = useState<OAuthProfile | null>(null);
   const [serviceAccount, setServiceAccount] = useState<ServiceAccountStatus | null>(null);
@@ -206,12 +214,17 @@ export default function App() {
             ? state.preferences.studioMode
             : 'aistudio',
       };
+      const defaultInitialModel =
+        loadedPrefs.authMode === 'freellmapi'
+          ? loadedPrefs.freellmapiModel || 'auto'
+          : loadedPrefs.defaultModel;
       const initialSessions =
         state.sessions.length > 0
           ? state.sessions
-          : [createEmptySession(loadedPrefs.defaultModel)];
+          : [createEmptySession(defaultInitialModel)];
 
       setHasApiKey(state.hasApiKey);
+      setHasFreellmapiKey(Boolean(state.hasFreellmapiKey));
       setApiKeys(Object.values(loadedPrefs.keys));
       setOauthProfile(state.oauthProfile ?? null);
       setServiceAccount(state.serviceAccount ?? null);
@@ -224,6 +237,14 @@ export default function App() {
       setSessions(initialSessions);
       setActiveSessionId(initialSessions[0].id);
       setHydrated(true);
+
+      if (loadedPrefs.authMode === 'freellmapi' && isDesktop) {
+        void fetchFreellmapiModels(loadedPrefs.freellmapiBaseUrl)
+          .then((models) => {
+            if (mounted && models.length > 0) setFreellmapiModels(models);
+          })
+          .catch(() => {});
+      }
     });
     return () => {
       mounted = false;
@@ -292,7 +313,11 @@ export default function App() {
       return;
     }
 
-    const fresh = createEmptySession(preferencesRef.current.defaultModel);
+    const initialModel =
+      preferencesRef.current.authMode === 'freellmapi'
+        ? preferencesRef.current.freellmapiModel || 'auto'
+        : preferencesRef.current.defaultModel;
+    const fresh = createEmptySession(initialModel);
     const next = [fresh, ...sessionsRef.current];
     setSessions(next);
     setActiveSessionId(fresh.id);
@@ -472,8 +497,10 @@ export default function App() {
     const streamId = makeId('stream');
     setActiveStreamId(streamId);
 
+    const isFreellmapi = preferencesRef.current.authMode === 'freellmapi';
     const spec = getModelSpec(targetSession.model);
     const thinking =
+      !isFreellmapi &&
       targetSession.thinkingLevel &&
       targetSession.thinkingLevel !== 'AUTO' &&
       spec.supportedThinking.includes(targetSession.thinkingLevel)
@@ -596,9 +623,25 @@ export default function App() {
   };
 
   const handleSavePreferences = async (nextPrefs: AppPreferences) => {
+    const prevAuth = preferencesRef.current.authMode;
     setPreferences(nextPrefs);
     const err = await savePreferences(nextPrefs);
     setShortcutError(err ?? null);
+
+    const isGeminiModel = (id: string) => GEMINI_MODELS.some((m) => m.id === id);
+    if (nextPrefs.authMode === 'freellmapi' && prevAuth !== 'freellmapi') {
+      const targetModel = nextPrefs.freellmapiModel || 'auto';
+      if (isGeminiModel(activeSession.model)) {
+        updateActiveSession((s) => ({ ...s, model: targetModel, updatedAt: Date.now() }), true);
+      }
+    } else if (nextPrefs.authMode !== 'freellmapi' && prevAuth === 'freellmapi') {
+      if (!isGeminiModel(activeSession.model)) {
+        updateActiveSession(
+          (s) => ({ ...s, model: nextPrefs.defaultModel, updatedAt: Date.now() }),
+          true,
+        );
+      }
+    }
   };
 
   const handleSaveApiKey = async (id: string, name: string, key: string) => {
@@ -674,6 +717,27 @@ export default function App() {
       ...prev,
       authMode: prev.authMode === 'serviceAccount' ? 'apiKey' : prev.authMode,
     }));
+  };
+
+  const handleSaveFreellmapiKey = async (key: string) => {
+    await setFreellmapiKey(key);
+    setHasFreellmapiKey(true);
+    const nextPrefs: AppPreferences = { ...preferencesRef.current, authMode: 'freellmapi' };
+    setPreferences(nextPrefs);
+    await savePreferences(nextPrefs);
+  };
+
+  const handleClearFreellmapiKey = async () => {
+    await clearFreellmapiKey();
+    setHasFreellmapiKey(false);
+  };
+
+  const handleFetchFreellmapiModels = async (baseUrl: string) => {
+    const models = await fetchFreellmapiModels(baseUrl);
+    if (models.length > 0) {
+      setFreellmapiModels(models);
+    }
+    return models;
   };
 
   const handleCheckCredentialHealth = async () => {
@@ -956,7 +1020,11 @@ export default function App() {
           <Workbench
             session={activeSession}
             isStreaming={activeStreamId !== null}
+            authMode={preferences.authMode}
             hasApiKey={hasApiKey}
+            hasFreellmapiKey={hasFreellmapiKey}
+            freellmapiBaseUrl={preferences.freellmapiBaseUrl}
+            freellmapiModels={freellmapiModels}
             oauthProfile={oauthProfile}
             serviceAccount={serviceAccount}
             quotaUsage={quotaUsage}
@@ -1033,6 +1101,8 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         hasApiKey={hasApiKey}
+        hasFreellmapiKey={hasFreellmapiKey}
+        freellmapiModels={freellmapiModels}
         apiKeys={apiKeys}
         oauthProfile={oauthProfile}
         serviceAccount={serviceAccount}
@@ -1046,6 +1116,9 @@ export default function App() {
         onDeleteApiKey={handleDeleteApiKey}
         onGetApiKey={handleGetApiKey}
         onClearApiKey={handleClearApiKey}
+        onSaveFreellmapiKey={handleSaveFreellmapiKey}
+        onClearFreellmapiKey={handleClearFreellmapiKey}
+        onFetchFreellmapiModels={handleFetchFreellmapiModels}
         onStartGoogleOAuth={handleStartGoogleOAuth}
         onLogoutGoogleOAuth={handleLogoutGoogleOAuth}
         onConnectServiceAccount={handleConnectServiceAccount}

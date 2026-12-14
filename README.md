@@ -9,10 +9,10 @@
 <h1 align="center">G AI Studio — Native Windows App for Google Gemini &amp; Game Engine MCP</h1>
 
 <p align="center">
-  <strong>Open-source Windows 10/11 desktop studio for Google Gemini</strong> — embedded AI Studio &amp;
-  Gemini Pro quota pools, Rust SSE API workbench with live quota tracking, Roblox / Godot 4 /
-  Unity / Unreal Engine Model Context Protocol (MCP) bridges, global summon hotkey, and signed
-  in-app auto-updates.
+  <strong>Open-source Windows 10/11 desktop studio for Google Gemini &amp; FreeLLMAPI</strong> —
+  embedded AI Studio &amp; Gemini Pro quota pools, Rust SSE API workbench with FreeLLMAPI
+  multi-provider failover &amp; live quota tracking, Roblox / Godot 4 / Unity / Unreal Engine Model
+  Context Protocol (MCP) bridges, global summon hotkey, and signed in-app auto-updates.
 </p>
 
 <p align="center">
@@ -33,6 +33,7 @@
   <a href="#overview">Overview</a> ·
   <a href="#key-capabilities">Capabilities</a> ·
   <a href="#plugins--mcp-game-engine-bridges">Plugins &amp; MCP</a> ·
+  <a href="#freellmapi-gateway-openai-compatible">FreeLLMAPI</a> ·
   <a href="#safety--tool-approval-gate">Approval Gate</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#quick-start">Quick Start</a> ·
@@ -56,9 +57,10 @@ Whether you work with your consumer **Google AI Pro** subscription inside the em
 | --- | --- |
 | **Dual In-App Quota Pools** | Sign in once inside embedded **Google AI Studio** (`aistudio.google.com`) and **Gemini Pro App** (`gemini.google.com`) Edge WebView2 sessions — never opens an external browser. Switch quota pools in one click while copying your active project brief or live engine snapshot. |
 | **Direct Gemini API Workbench** | Native Rust SSE client streaming tokens and reasoning traces across `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, and `gemini-3.5-flash-lite` with configurable thinking depth (`AUTO`, `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`), per-session system instructions, and collapsible tool-call panels with **Copy** / **Re-run** actions. |
+| **FreeLLMAPI Gateway (OpenAI-Compatible)** | Connect **API Workbench** directly to a local or self-hosted **FreeLLMAPI** router (`http://localhost:3001/v1` or Desktop `:31415/v1`) to pool free-tier quotas across Gemini, Groq, Cerebras, Mistral, and more with `"auto"` smart routing, automatic `429` failover, live `/models` discovery, reasoning traces, and full MCP game-engine tool calling. |
 | **Plugins & MCP Tooling** | Built-in Model Context Protocol (MCP) client supporting local & remote **HTTP/SSE JSON-RPC** (`5–300s` timeout) and **Stdio** servers (`npx`, `uvx`, `python`, `.exe`), auto-discovery with latency sparklines, and editable companion bridge templates with syntax validation for **Roblox Studio**, **Godot 4**, **Unity Editor**, and **Unreal Engine 5**. |
 | **Read / Write Approval Gate** | Automatically executes read-only scene inspection tools while pausing mutating/edit tools behind inline **Allow Once**, **Always Allow Tool**, and **Deny** controls. |
-| **Key Custody, OAuth & Quota** | Stores personal Gemini API keys, **Google OAuth 2.0 (PKCE)** tokens, and **Service Account RS256 JWT** keys inside Windows Credential Manager (OS keyring), with credential health probes and live RPM/TPM/token quota tracking. |
+| **Key Custody, OAuth & Quota** | Stores personal Gemini API keys, **FreeLLMAPI Bearer keys**, **Google OAuth 2.0 (PKCE)** tokens, and **Service Account RS256 JWT** keys inside Windows Credential Manager (OS keyring), with credential health probes and live RPM/TPM/token quota tracking. |
 | **Desktop Ergonomics & Export** | Instant global summon hotkey (`Ctrl+Shift+G`), system tray residency, `Ctrl+F` session search, auto-naming with toast confirmation, **Markdown / JSON / Plain Text** export via native Save dialog, and `prefers-color-scheme` dark/light theme detection. |
 | **Signed Auto-Updates** | Checks GitHub Releases at launch with dual semver validation and verifies minisign signatures before upgrading NSIS installs in place. |
 
@@ -103,6 +105,23 @@ By default, **G AI Studio** enforces **"auto-run reads, ask approval before edit
 
 ---
 
+## FreeLLMAPI Gateway (OpenAI-Compatible)
+
+<p align="center">
+  <img src="docs/assets/freellmapi-gateway.jpg" alt="G AI Studio routing requests through a local FreeLLMAPI gateway across multiple free-tier LLM providers with automatic failover" width="900" />
+</p>
+
+**G AI Studio** natively supports [**FreeLLMAPI**](https://github.com/freellmapi/freellmapi) — an open-source, self-hosted OpenAI-compatible router that pools free-tier API quotas across multiple providers (Google AI Studio, Groq, Cerebras, Mistral, and more) with automatic rate-limit (`429`) and error (`5xx`) failover.
+
+### Quick Setup
+
+1. Run **FreeLLMAPI** locally (default server `http://localhost:3001/v1` or FreeLLMAPI Desktop App `http://localhost:31415/v1`).
+2. Open **Settings** (`Ctrl+,`) in **G AI Studio** → **API Workbench Provider & Credentials** → select the **FreeLLMAPI** tab.
+3. Choose a Base URL preset (`Server :3001` or `Desktop :31415`, or enter a custom endpoint), save your optional `freellmapi-...` Bearer key to **Windows Credential Manager**, and click **Fetch Models**.
+4. Pick **`auto`** (Smart Router with automatic multi-provider failover) or any discovered catalog model, set **Use FreeLLMAPI Gateway** as active, and stream inside **API Workbench** with the exact same **MCP game-engine tools** and **read/edit approval gate**.
+
+---
+
 ## Screenshots
 
 <p align="center">
@@ -140,8 +159,8 @@ By default, **G AI Studio** enforces **"auto-run reads, ask approval before edit
 
 Download the latest signed NSIS installer (`G.AI.Studio_<version>_x64-setup.exe`) from [**GitHub Releases**](https://github.com/Zcross091/G-AI-Studio/releases/latest) (or visit the [**G AI Studio Website**](https://zcross091.github.io/G-AI-Studio/)), run it once, and launch **G AI Studio**:
 
-- **No API billing required:** Sign in inside the **AI Studio** or **Gemini Pro** tab using your Google account.
-- **Direct API & MCP tools:** Paste a [Gemini API key](https://aistudio.google.com/apikey) in **Settings** (`Ctrl+,`) or configure your **Google OAuth** Desktop client, then enable engines in **Plugins & MCP**.
+- **No API billing required:** Sign in inside the **AI Studio** or **Gemini Pro** tab using your Google account, or connect a local **FreeLLMAPI** gateway (`Settings → FreeLLMAPI`) to pool free-tier quotas across providers.
+- **Direct API & MCP tools:** Paste a [Gemini API key](https://aistudio.google.com/apikey), configure **Google OAuth** / **Service Account**, or enable **FreeLLMAPI** in **Settings** (`Ctrl+,`), then enable game engines in **Plugins & MCP**.
 
 ### Building from Source
 
@@ -197,17 +216,17 @@ npm run tauri:build
                                │ Typed Tauri v2 IPC (invoke / events)
 ┌──────────────────────────────▼─────────────────────────────────────────┐
 │  Rust Core (src-tauri/src)                                             │
-│  · gemini.rs   SSE streaming, thoughtSignature & 10-step tool loop     │
+│  · gemini.rs   Gemini & FreeLLMAPI OpenAI SSE + 10-step MCP tool loop  │
 │  · mcp.rs      Stdio & HTTP/SSE JSON-RPC client + Roblox polling relay │
 │  · bridges.rs  Roblox, Godot 4, Unity, Unreal companion exporters      │
-│  · oauth.rs    Google OAuth 2.0 PKCE loopback server & token refresh   │
-│  · storage.rs  OS keyring API vault + atomic %APPDATA% persistence     │
+│  · oauth.rs    Google OAuth 2.0 PKCE, Service Account JWT & health     │
+│  · storage.rs  OS keyring vault (Gemini/FreeLLMAPI/OAuth) & %APPDATA%  │
 │  · lib.rs      Window/tray, global hotkey, autostart, WebView2 pools   │
 └───────┬─────────────────────────────────┬──────────────────────────────┘
-        │ Direct HTTPS (User Key / OAuth) │ Localhost HTTP / Stdio IPC
+        │ Direct HTTPS / Local OpenAI /v1 │ Localhost HTTP / Stdio IPC
 ┌───────▼─────────────────────────┐ ┌─────▼──────────────────────────────┐
-│ generativelanguage.googleapis.com│ │ Game Engines & Custom MCP Servers  │
-│ Gemini 4 Neon / Hydrogen / Carbon│ │ Roblox · Godot 4 · Unity · Unreal  │
+│ Gemini API & FreeLLMAPI Gateway │ │ Game Engines & Custom MCP Servers  │
+│ Gemini 4 · Auto Failover Router │ │ Roblox · Godot 4 · Unity · Unreal  │
 └─────────────────────────────────┘ └────────────────────────────────────┘
 ```
 
@@ -222,9 +241,9 @@ npm run tauri:build
 │   │   ├── HistorySidebar.tsx     # Local session filter, rename, delete & shortcut badge
 │   │   ├── MarkdownRenderer.tsx   # Zero-dep Markdown & copyable fenced code blocks
 │   │   ├── PluginsMcpView.tsx     # Engine presets, bridge exporter, probe & tool policies
-│   │   ├── SettingsModal.tsx      # Sessions, OAuth PKCE, API key vault, hotkey & updates
+│   │   ├── SettingsModal.tsx      # Sessions, OAuth/SA, FreeLLMAPI, API keys, hotkey & updates
 │   │   ├── UpdateNotice.tsx       # Non-blocking in-app release updater toast
-│   │   └── Workbench.tsx          # Streaming prompt thread, tool cards & approval gate
+│   │   └── Workbench.tsx          # Streaming prompt thread, FreeLLMAPI/Gemini models & approval gate
 │   ├── lib/
 │   │   ├── tauri.ts               # Typed Tauri IPC wrappers & runtime environment guard
 │   │   ├── updater.ts             # Signed GitHub Releases updater lifecycle
@@ -241,17 +260,17 @@ npm run tauri:build
 │   ├── icons/                     # Multi-resolution Windows/macOS/PNG app icons
 │   └── src/
 │       ├── bridges.rs             # Embedded Luau, GDScript, C#, and Python bridge templates
-│       ├── gemini.rs              # Gemini SSE + function-calling approval loop
+│       ├── gemini.rs              # Gemini & FreeLLMAPI OpenAI SSE + MCP tool approval loop
 │       ├── lib.rs                 # AppState, tray menu, WebView2 sync & IPC handlers
 │       ├── mcp.rs                 # JSON-RPC 2.0 Stdio/HTTP MCP client & Roblox relay
 │       ├── models.rs              # Serde IPC payloads & configuration structs
-│       ├── oauth.rs               # Loopback OAuth 2.0 PKCE client
+│       ├── oauth.rs               # Loopback OAuth 2.0 PKCE, Service Account JWT & health probes
 │       └── storage.rs             # Windows Credential Manager & %APPDATA% storage
 ├── docs/
-│   ├── assets/                    # README hero banner, MCP diagram & safety gate visuals
+│   ├── assets/                    # README hero, MCP hub, FreeLLMAPI router & safety gate visuals
 │   └── screenshots/               # Desktop UI screenshots
-├── public/                        # Static icon.svg and og:image hero-banner.jpg
-└── .github/workflows/             # CI build & signed GitHub Release workflows
+├── public/                        # Static icon.svg, og:image hero-banner.jpg & showcase assets
+└── .github/workflows/             # CI build, Pages deploy & signed GitHub Release workflows
 ```
 
 ---
@@ -281,7 +300,7 @@ npm run tauri:build
 ## Security
 
 - **Zero Backend Architecture** — No developer servers or proxies sit between your machine and Google APIs or your local game engines.
-- **Native Credential Storage** — Gemini API keys are stored inside Windows Credential Manager (`keyring` crate) and never written to browser `localStorage` or unencrypted config files.
+- **Native Credential Storage** — Gemini API keys, FreeLLMAPI Bearer keys, OAuth tokens, and Service Account JSON keys are stored inside Windows Credential Manager (`keyring` crate) and never written to browser `localStorage` or unencrypted config files.
 - **Strict Tauri v2 Capabilities & CSP** — Privileged IPC commands are scoped strictly to the local `main` window (`capabilities/default.json`) and enforced by a tight Content Security Policy (`tauri.conf.json`).
 - **Signed Update Integrity** — All auto-updates require a valid minisign signature matching the committed public key.
 - **Vulnerability Disclosure** — See [`SECURITY.md`](SECURITY.md) for private security reporting instructions.

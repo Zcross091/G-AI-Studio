@@ -23,8 +23,9 @@ use crate::gemini::{PendingToolApprovals, SharedQuotaTracker, SharedStreamHandle
 use crate::mcp::SharedRobloxRelay;
 use crate::models::{
     ApiKeyEntry, AppBootstrapState, AppPreferences, BridgeExportResult, BridgeFile, BridgeTemplate,
-    BridgeValidationResult, CredentialHealthInfo, GeminiStreamRequest, McpServerConfig,
-    McpTestResult, OAuthProfile, QuotaUsageSnapshot, ServiceAccountStatus, Session,
+    BridgeValidationResult, CredentialHealthInfo, FreellmapiModelInfo, GeminiStreamRequest,
+    McpServerConfig, McpTestResult, OAuthProfile, QuotaUsageSnapshot, ServiceAccountStatus,
+    Session,
 };
 
 struct AppState {
@@ -140,6 +141,7 @@ fn get_bootstrap_state(app: AppHandle, state: State<'_, AppState>) -> AppBootstr
         .and_then(|e| e.clone());
     let sessions = storage::load_sessions(&app);
     let has_api_key = storage::has_api_key();
+    let has_freellmapi_key = storage::has_freellmapi_key();
     let oauth_profile = storage::load_oauth_credentials().map(|c| c.profile);
     let service_account = storage::load_service_account().map(|sa| ServiceAccountStatus {
         client_email: sa.client_email,
@@ -150,6 +152,7 @@ fn get_bootstrap_state(app: AppHandle, state: State<'_, AppState>) -> AppBootstr
 
     AppBootstrapState {
         has_api_key,
+        has_freellmapi_key,
         oauth_profile,
         service_account,
         quota_usage,
@@ -488,6 +491,21 @@ fn get_api_key(app: AppHandle, id: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn set_freellmapi_key(api_key: String) -> Result<(), String> {
+    storage::save_freellmapi_key(&api_key)
+}
+
+#[tauri::command]
+fn clear_freellmapi_key() -> Result<(), String> {
+    storage::clear_freellmapi_key()
+}
+
+#[tauri::command]
+async fn fetch_freellmapi_models(base_url: String) -> Result<Vec<FreellmapiModelInfo>, String> {
+    gemini::fetch_freellmapi_models(&base_url).await
+}
+
+#[tauri::command]
 async fn start_google_oauth(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -555,12 +573,24 @@ fn get_quota_usage(state: State<'_, AppState>) -> QuotaUsageSnapshot {
 
 #[tauri::command]
 async fn check_credential_health(state: State<'_, AppState>) -> Result<CredentialHealthInfo, String> {
-    let (auth_mode, gcp_project_id) = state
+    let (auth_mode, gcp_project_id, freellmapi_base_url) = state
         .preferences
         .lock()
-        .map(|p| (p.auth_mode.clone(), p.gcp_project_id.clone()))
-        .unwrap_or_else(|_| ("apiKey".to_string(), String::new()));
-    oauth::check_credential_health(&auth_mode, &gcp_project_id).await
+        .map(|p| {
+            (
+                p.auth_mode.clone(),
+                p.gcp_project_id.clone(),
+                p.freellmapi_base_url.clone(),
+            )
+        })
+        .unwrap_or_else(|_| {
+            (
+                "apiKey".to_string(),
+                String::new(),
+                crate::models::default_freellmapi_base_url(),
+            )
+        });
+    oauth::check_credential_health(&auth_mode, &gcp_project_id, &freellmapi_base_url).await
 }
 
 /// Embeds and switches between persistent in-app WebViews (`aistudio` and `gemini`)
@@ -671,11 +701,23 @@ async fn start_gemini_stream(
     state: State<'_, AppState>,
     request: GeminiStreamRequest,
 ) -> Result<(), String> {
-    let (auth_mode, gcp_project_id) = state
+    let (auth_mode, gcp_project_id, freellmapi_base_url) = state
         .preferences
         .lock()
-        .map(|p| (p.auth_mode.clone(), p.gcp_project_id.clone()))
-        .unwrap_or_else(|_| ("apiKey".to_string(), String::new()));
+        .map(|p| {
+            (
+                p.auth_mode.clone(),
+                p.gcp_project_id.clone(),
+                p.freellmapi_base_url.clone(),
+            )
+        })
+        .unwrap_or_else(|_| {
+            (
+                "apiKey".to_string(),
+                String::new(),
+                crate::models::default_freellmapi_base_url(),
+            )
+        });
 
     gemini::start_stream(
         app,
@@ -687,6 +729,7 @@ async fn start_gemini_stream(
         request,
         auth_mode,
         gcp_project_id,
+        freellmapi_base_url,
     )
     .await
 }
@@ -859,6 +902,9 @@ pub fn run() {
             save_api_key_with_id,
             delete_api_key,
             get_api_key,
+            set_freellmapi_key,
+            clear_freellmapi_key,
+            fetch_freellmapi_models,
             start_google_oauth,
             logout_google_oauth,
             connect_service_account,

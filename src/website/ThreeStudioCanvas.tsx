@@ -20,16 +20,16 @@ export const STUDIO_NODES: StudioNodeSpec[] = [
     label: 'Overview',
     eyebrow: 'Native Tauri v2 Architecture',
     summary:
-      'Zero-backend Windows desktop studio uniting embedded Google quota pools, direct Gemini SSE streaming, and local game-engine MCP bridges.',
+      'Zero-backend Windows desktop studio uniting embedded Google quota pools, Gemini & FreeLLMAPI SSE streaming, and local game-engine MCP bridges.',
     cameraPos: [0, 3.8, 8.8],
     targetPos: [0, 0.75, 0],
   },
   {
     id: 'workbench',
     label: 'API Workbench',
-    eyebrow: 'Rust HTTPS SSE Client',
+    eyebrow: 'Rust HTTPS & FreeLLMAPI SSE Client',
     summary:
-      'Streams Gemini 4 Hydrogen, Neon, Carbon, and 3.5 Flash Lite with collapsible reasoning traces and per-session system instructions.',
+      'Streams Gemini 4 models or any FreeLLMAPI OpenAI-compatible gateway with auto failover, reasoning traces, and per-session system instructions.',
     cameraPos: [-4.6, 2.5, 4.4],
     targetPos: [-2.6, 0.85, 1.4],
   },
