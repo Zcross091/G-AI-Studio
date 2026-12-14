@@ -216,6 +216,10 @@ export const ThreeStudioCanvas: React.FC<ThreeStudioCanvasProps> = ({
     camTarget: new THREE.Vector3(0, 3.8, 8.8),
     lookTarget: new THREE.Vector3(0, 0.75, 0),
   });
+  const baseDistanceRef = useRef<number>(
+    new THREE.Vector3(0, 3.8, 8.8).distanceTo(new THREE.Vector3(0, 0.75, 0)),
+  );
+  const wheelOffsetRef = useRef<number>(0);
 
   const [webglUnavailable, setWebglUnavailable] = useState(false);
 
@@ -227,6 +231,10 @@ export const ThreeStudioCanvas: React.FC<ThreeStudioCanvasProps> = ({
     const spec = STUDIO_NODES.find((n) => n.id === activeNode) ?? STUDIO_NODES[0];
     cameraTransitionRef.current.camTarget.set(...spec.cameraPos);
     cameraTransitionRef.current.lookTarget.set(...spec.targetPos);
+    baseDistanceRef.current = cameraTransitionRef.current.camTarget.distanceTo(
+      cameraTransitionRef.current.lookTarget,
+    );
+    wheelOffsetRef.current = 0;
     cameraTransitionRef.current.active = true;
   }, [activeNode]);
 
@@ -293,10 +301,13 @@ export const ThreeStudioCanvas: React.FC<ThreeStudioCanvasProps> = ({
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
     controls.enablePan = false;
+    controls.enableZoom = false;
     controls.minDistance = 4.2;
     controls.maxDistance = 14.5;
     controls.minPolarAngle = 0.28;
     controls.maxPolarAngle = Math.PI * 0.47;
+    // Allow vertical touch/trackpad page scrolling alongside 3D orbit dragging
+    renderer.domElement.style.touchAction = 'pan-y';
 
     const cancelTransition = () => {
       cameraTransitionRef.current.active = false;
@@ -784,9 +795,19 @@ export const ThreeStudioCanvas: React.FC<ThreeStudioCanvasProps> = ({
       renderer.domElement.style.cursor = hits.length > 0 ? 'pointer' : 'grab';
     };
 
+    const onWheel = (e: WheelEvent) => {
+      // Passive listener: never blocks browser scrolling while driving parallel 3D zoom
+      if (e.deltaY < 0 && window.scrollY <= 4) {
+        wheelOffsetRef.current = Math.max(-4.0, wheelOffsetRef.current + e.deltaY * 0.0045);
+      } else if (e.deltaY > 0 && wheelOffsetRef.current < 0) {
+        wheelOffsetRef.current = Math.min(0, wheelOffsetRef.current + e.deltaY * 0.0045);
+      }
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
 
     const onResize = () => {
       if (!container) return;
@@ -884,7 +905,7 @@ export const ThreeStudioCanvas: React.FC<ThreeStudioCanvasProps> = ({
       }
       packetMesh.instanceMatrix.needsUpdate = true;
 
-      // Smooth camera transition toward selected subsystem
+      // Smooth camera transition toward selected subsystem, or parallel scroll+wheel zoom
       if (cameraTransitionRef.current.active) {
         const camT = cameraTransitionRef.current.camTarget;
         const lookT = cameraTransitionRef.current.lookTarget;
@@ -900,6 +921,22 @@ export const ThreeStudioCanvas: React.FC<ThreeStudioCanvasProps> = ({
           controls.target.distanceToSquared(lookT) < 0.002
         ) {
           cameraTransitionRef.current.active = false;
+        }
+      } else {
+        const scrollProgress = Math.min(1, Math.max(0, window.scrollY / 560));
+        const desiredDist = THREE.MathUtils.clamp(
+          baseDistanceRef.current + scrollProgress * 5.6 + wheelOffsetRef.current,
+          controls.minDistance,
+          controls.maxDistance,
+        );
+        _vec3A.copy(camera.position).sub(controls.target);
+        const currDist = _vec3A.length();
+        if (currDist > 0.001) {
+          const nextDist = reducedMotion
+            ? desiredDist
+            : THREE.MathUtils.damp(currDist, desiredDist, 6, delta);
+          _vec3A.multiplyScalar(nextDist / currDist);
+          camera.position.copy(controls.target).add(_vec3A);
         }
       }
 
@@ -924,6 +961,7 @@ export const ThreeStudioCanvas: React.FC<ThreeStudioCanvasProps> = ({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       controls.dispose();
