@@ -14,6 +14,25 @@ import './index.css';
 // still bundles the full workbench exactly as before.
 const webOnly = import.meta.env.VITE_GAI_WEB_ONLY === 'true';
 
+// Evict any legacy StudioDesk PWA service workers & caches on public web visits.
+if (
+  typeof window !== 'undefined' &&
+  !('__TAURI_INTERNALS__' in window) &&
+  'serviceWorker' in navigator
+) {
+  void navigator.serviceWorker
+    .getRegistrations()
+    .then(async (regs) => {
+      if (regs.length === 0) return;
+      await Promise.all(regs.map((r) => r.unregister()));
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    })
+    .catch(() => {});
+}
+
 const DesktopApp = webOnly ? null : lazy(() => import('./App.tsx'));
 
 createRoot(document.getElementById('root')!).render(
