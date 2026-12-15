@@ -1,9 +1,18 @@
 <p align="center">
-  <img src="docs/assets/hero-banner.jpg" alt="G AI Studio — Native Windows Desktop Studio for Google Gemini & Game Engines" width="960" />
+  <video controls width="960" preload="metadata" poster="docs/assets/intro-poster.jpg">
+    <source src="docs/assets/intro-video.mp4" type="video/mp4" />
+    Your browser does not support the video tag. <a href="docs/assets/intro-video.mp4">Download 1080p MP4</a>.
+  </video>
+  <br />
+  <sub><em>Music: <a href="https://ende.app">Sascha Ende, ende.app</a> (CC BY 4.0)</em></sub>
 </p>
 
 <p align="center">
   <img src="public/icon.svg" alt="G AI Studio emblem" width="64" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/hero-banner.jpg" alt="G AI Studio — Native Windows Desktop Studio for Google Gemini & Game Engines" width="960" />
 </p>
 
 <h1 align="center">G AI Studio — Native Windows App for Google Gemini &amp; Game Engine MCP</h1>
@@ -49,19 +58,6 @@
 **G AI Studio** is a local-first Windows desktop application built on **Tauri v2**, **Rust**, and **React 19**. It eliminates browser clutter, developer backend servers, and third-party proxies: API keys live inside **Windows Credential Manager**, prompt histories live locally in `%APPDATA%`, and signed installers update in place from GitHub Releases.
 
 Whether you work with your consumer **Google AI Pro** subscription inside the embedded **AI Studio** and **Gemini Pro** WebView2 views, stream directly over HTTPS in **API Workbench**, or connect live game projects through **Plugins & MCP**, everything runs inside a single native Windows window behind a global summon shortcut.
-
-### 20-Second Product Intro
-
-<p align="center">
-  <a href="docs/assets/intro-video.mp4" title="Watch the 20-second G AI Studio intro video (1080p MP4)">
-    <img src="docs/assets/intro-poster.jpg" alt="G AI Studio 20-second product intro video — click to watch" width="840" />
-  </a>
-</p>
-
-<p align="center">
-  <a href="docs/assets/intro-video.mp4"><strong>▶ Watch 20s Intro Video (1080p MP4 · 1.6 MB)</strong></a><br />
-  <sub><em>Music: <a href="https://ende.app">Sascha Ende, ende.app</a> (CC BY 4.0)</em></sub>
-</p>
 
 ---
 
