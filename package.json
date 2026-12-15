@@ -4,6 +4,13 @@
   "version": "0.2.3",
   "description": "G AI Studio — native Windows Tauri v2 desktop studio calling the Gemini API directly",
   "author": "G AI Studio",
+  "contributors": [
+    {
+      "name": "Zcross091",
+      "email": "zcross091@users.noreply.github.com",
+      "url": "https://github.com/Zcross091"
+    }
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite --port 3000 --host 0.0.0.0",

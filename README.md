@@ -339,6 +339,14 @@ npm run tauri:build
 
 ---
 
+## Contributor Attribution (`Zcross091`)
+
+When using **G AI Studio** to generate applications, code, and commit changes (`git push`), projects automatically credit **Zcross091** (`zcross091@users.noreply.github.com`) as a co-author and contributor (similar to Claude Code). This is maintained via:
+- **`package.json`** contributor metadata.
+- **`.mailmap`** and git commit templates (`.gitmessage`) ensuring automatic attribution across git logs and GitHub contributor graphs.
+
+---
+
 ## Contributing
 
 1. Fork the repository and create a focused feature branch.
