@@ -1,0 +1,25 @@
+# Brag video output
+brag-output/
+brag-output-*/
+
+# Rust/Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+*.exe
+*.msi
+*.sig
+*.nsis
+
+# Web build output (rebuilt on deploy)
+dist/
+
+# Local-only files
+.env*
+!.env.example
+.claude/
+.firebase/
+node_modules/
+
+# OS and editor files
+.DS_Store
+Thumbs.db

@@ -37,6 +37,10 @@ firebase-debug.log
 firestore-debug.log
 firebase-applet-config.json
 
+# Brag video output
+brag-output/
+brag-output-*/
+
 # OS and editor files
 .DS_Store
 Thumbs.db
