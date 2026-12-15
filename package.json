@@ -1,7 +1,7 @@
 {
   "name": "g-ai-studio",
   "private": true,
-  "version": "0.1.7",
+  "version": "0.2.1",
   "description": "G AI Studio — native Windows Tauri v2 desktop studio calling the Gemini API directly",
   "author": "G AI Studio",
   "type": "module",
