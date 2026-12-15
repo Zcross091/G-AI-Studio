@@ -33,6 +33,7 @@
   <a href="#overview">Overview</a> ·
   <a href="#key-capabilities">Capabilities</a> ·
   <a href="#plugins--mcp-game-engine-bridges">Plugins &amp; MCP</a> ·
+  <a href="#how-to-connect-to-mcp">How to Connect to MCP</a> ·
   <a href="#freellmapi-gateway-openai-compatible">FreeLLMAPI</a> ·
   <a href="#safety--tool-approval-gate">Approval Gate</a> ·
   <a href="#screenshots">Screenshots</a> ·
@@ -78,13 +79,36 @@ The **Plugins & MCP** workspace turns Gemini into an active scene and code assis
 
 | Integration | Transport & Port | Companion Bridge Artifact | Engine Highlights |
 | --- | --- | --- | --- |
-| **Roblox Studio** | Built-in Rust HTTP Polling Relay (`127.0.0.1:44755`) | `GAIStudioMCP.server.lua` | Polls via `HttpService:RequestAsync` (zero external runtime needed) and records `ChangeHistoryService` undo waypoints on edits. |
+| **Roblox Studio** | Official Stdio (`mcp.bat`) or Built-in Rust HTTP Polling Relay (`127.0.0.1:44755`) | `mcp.bat` (built-in) or `GAIStudioMCP.server.lua` | Connects directly to Roblox Studio's official MCP server (`47+` tools) or polls via `HttpService:RequestAsync` with `ChangeHistoryService` undo waypoints. |
 | **Godot 4** | HTTP JSON-RPC (`127.0.0.1:6505/mcp`) | `addons/g_ai_studio_mcp/plugin.cfg` & `plugin.gd` | Runs an embedded GDScript `TCPServer` EditorPlugin inside Godot 4 to inspect/edit scenes, nodes, and scripts. |
 | **Unity Editor** | HTTP JSON-RPC (`127.0.0.1:6506/mcp`) | `Assets/Editor/GAIStudioMcpBridge.cs` | `[InitializeOnLoad]` C# `HttpListener` dispatching scene and component calls safely onto the Unity main thread (`EditorApplication.update`). |
 | **Unreal Engine 5** | HTTP JSON-RPC (`127.0.0.1:6507/mcp`) | `Content/Python/init_unreal.py` | Background `ThreadingHTTPServer` executing Unreal Editor Python actions inside `ScopedEditorTransaction` undo blocks via `register_slate_post_tick_callback`. |
 | **Custom MCP Servers** | `Stdio` (`npx`, `uvx`, `.exe`) or `HTTP/SSE` | User-configured endpoint or CLI binary | Full JSON-RPC 2.0 `initialize` + `tools/list` + `tools/call` support with configurable arguments, working directory, env vars, and HTTP headers. |
 
 > **Using AI Studio or Gemini Pro web pools?** Click **Engine Context** in the embedded pool toolbar to pull a live scene/hierarchy snapshot from all enabled game engine bridges directly to your clipboard for pasting (`Ctrl+V`) into any prompt.
+
+---
+
+## How to Connect to MCP
+
+### Roblox Studio
+
+You can connect **G AI Studio** to **Roblox Studio** in either of two ways:
+
+#### Option 1 — Connect to Roblox's official MCP server (easiest)
+
+1. Open **Plugins & MCP → Roblox Studio** and switch **Connection Transport** to **`Stdio Process`** (next to `HTTP Bridge`).
+2. Enter:
+   - **Command / Executable:** `cmd.exe`
+   - **Arguments:** `/c mcp.bat`
+   - **Working Directory:** `C:\Users\<YourUsername>\AppData\Local\Roblox` *(replace `<YourUsername>` with your Windows account name)*
+3. Make sure the **Roblox Studio** toggle is switched **On** and click **Test Connection**. Once connected, you'll see Roblox Studio's discovered tools ready in **API Workbench**.
+
+#### Option 2 — Use G AI Studio's HTTP Lua Bridge
+
+1. Keep **`HTTP Bridge`** selected in **Plugins & MCP → Roblox Studio** and click **Export Bridge Files** (writes `GAIStudioMCP.server.lua` into `%LOCALAPPDATA%\Roblox\Plugins`).
+2. In **Roblox Studio**, enable **Allow HTTP Requests** (*Game Settings → Security*), reopen the place so **Plugins → G AI Studio → MCPBridge** loads (and allow HTTP requests to `127.0.0.1:44755` if Studio prompts).
+3. Make sure the **Roblox Studio** toggle is switched **On** in **G AI Studio** and click **Test Connection**.
 
 ---
 
