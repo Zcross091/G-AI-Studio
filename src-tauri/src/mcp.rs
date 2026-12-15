@@ -1111,6 +1111,60 @@ pub async fn call_tool(
     format_tool_output(&res)
 }
 
+fn tool_has_no_required_args(tool: &McpToolInfo) -> bool {
+    tool.input_schema
+        .get("required")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.is_empty())
+        .unwrap_or(true)
+}
+
+fn select_snapshot_candidates(tools: &[McpToolInfo]) -> Vec<&McpToolInfo> {
+    const PREFERRED: &[&str] = &[
+        "list_workspace",
+        "get_scene_tree",
+        "get_hierarchy",
+        "list_outliner_actors",
+        "list_roblox_studios",
+        "get_place_info",
+        "get_project_info",
+        "get_selection",
+        "get_studio_mode",
+    ];
+
+    let mut candidates: Vec<&McpToolInfo> = Vec::new();
+
+    for &pref in PREFERRED {
+        if let Some(t) = tools
+            .iter()
+            .find(|t| t.name == pref && tool_has_no_required_args(t))
+        {
+            candidates.push(t);
+        }
+    }
+
+    for t in tools {
+        if t.classified_read_only
+            && tool_has_no_required_args(t)
+            && !candidates.iter().any(|c| c.name == t.name)
+        {
+            candidates.push(t);
+        }
+    }
+
+    candidates
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut iter = text.chars();
+    let prefix: String = iter.by_ref().take(max_chars).collect();
+    if iter.next().is_some() {
+        format!("{prefix}...\n(truncated)")
+    } else {
+        prefix
+    }
+}
+
 pub async fn fetch_engine_snapshot(
     servers: &[McpServerConfig],
     roblox_relay: &SharedRobloxRelay,
@@ -1122,31 +1176,69 @@ pub async fn fetch_engine_snapshot(
 
     let mut sections = Vec::new();
     for srv in active {
-        let probe_tool = srv
-            .discovered_tools
-            .iter()
-            .find(|t| {
-                matches!(
-                    t.name.as_str(),
-                    "list_workspace" | "get_scene_tree" | "get_hierarchy" | "list_outliner_actors"
-                )
-            })
-            .or_else(|| srv.discovered_tools.iter().find(|t| t.classified_read_only));
+        let candidates = select_snapshot_candidates(&srv.discovered_tools);
 
-        if let Some(tool) = probe_tool {
-            match call_tool(srv, roblox_relay, &tool.name, json!({})).await {
-                Ok(out) => {
-                    let trimmed = if out.len() > 4000 {
-                        format!("{}...\n(truncated)", &out[..4000])
-                    } else {
-                        out
-                    };
-                    sections.push(format!("## {} ({})\n```json\n{}\n```", srv.name, tool.name, trimmed));
-                }
-                Err(err) => {
-                    sections.push(format!("## {}\nStatus error: {}", srv.name, err));
+        if !candidates.is_empty() {
+            let mut snapshot_ok = false;
+            let mut last_err = None;
+
+            for tool in candidates.into_iter().take(3) {
+                match call_tool(srv, roblox_relay, &tool.name, json!({})).await {
+                    Ok(out) => {
+                        let trimmed = truncate_chars(&out, 4000);
+                        sections.push(format!(
+                            "## {} ({})\n```json\n{}\n```",
+                            srv.name, tool.name, trimmed
+                        ));
+                        snapshot_ok = true;
+                        break;
+                    }
+                    Err(err) => {
+                        last_err = Some(format!("{}: {}", tool.name, err));
+                    }
                 }
             }
+
+            if !snapshot_ok {
+                let tool_names: Vec<&str> = srv
+                    .discovered_tools
+                    .iter()
+                    .take(15)
+                    .map(|t| t.name.as_str())
+                    .collect();
+                let suffix = if srv.discovered_tools.len() > 15 {
+                    format!(", ... (+{} more)", srv.discovered_tools.len() - 15)
+                } else {
+                    String::new()
+                };
+                sections.push(format!(
+                    "## {}\nConnected ({} tools: {}{})\nSnapshot probe note: {}",
+                    srv.name,
+                    srv.discovered_tools.len(),
+                    tool_names.join(", "),
+                    suffix,
+                    last_err.unwrap_or_else(|| "No zero-argument read tool succeeded.".to_string())
+                ));
+            }
+        } else if !srv.discovered_tools.is_empty() {
+            let tool_names: Vec<&str> = srv
+                .discovered_tools
+                .iter()
+                .take(20)
+                .map(|t| t.name.as_str())
+                .collect();
+            let suffix = if srv.discovered_tools.len() > 20 {
+                format!(", ... (+{} more)", srv.discovered_tools.len() - 20)
+            } else {
+                String::new()
+            };
+            sections.push(format!(
+                "## {}\nConnected ({} tools: {}{})",
+                srv.name,
+                srv.discovered_tools.len(),
+                tool_names.join(", "),
+                suffix
+            ));
         } else {
             let test = test_server_connection(srv, roblox_relay).await;
             if test.ok {
@@ -1195,5 +1287,35 @@ mod tests {
         assert_eq!(effective_timeout(&cfg), Duration::from_secs(300));
         cfg.timeout_secs = 45;
         assert_eq!(effective_timeout(&cfg), Duration::from_secs(45));
+    }
+
+    #[test]
+    fn snapshot_candidates_skip_tools_with_required_args() {
+        let tools = vec![
+            McpToolInfo {
+                name: "get_datamodel".to_string(),
+                description: "Requires datamodel_type".to_string(),
+                input_schema: json!({
+                    "type": "object",
+                    "required": ["datamodel_type"],
+                    "properties": { "datamodel_type": { "type": "string" } }
+                }),
+                read_only_hint: Some(true),
+                destructive_hint: Some(false),
+                classified_read_only: true,
+            },
+            McpToolInfo {
+                name: "list_roblox_studios".to_string(),
+                description: "List open studios".to_string(),
+                input_schema: json!({ "type": "object", "properties": {} }),
+                read_only_hint: Some(true),
+                destructive_hint: Some(false),
+                classified_read_only: true,
+            },
+        ];
+
+        let picked = select_snapshot_candidates(&tools);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].name, "list_roblox_studios");
     }
 }
