@@ -10,6 +10,7 @@ import {
   KeyRound,
   Layers,
   Lock,
+  Play,
   Scale,
   Server,
   ShieldCheck,
@@ -240,6 +241,13 @@ export const PublicWebsite: React.FC = () => {
                 <span>Download Installer (.exe)</span>
               </a>
               <a
+                href="#intro-video"
+                className="px-4 py-2.5 rounded-lg border border-[#232834] bg-[#12151B] hover:border-[#4F8BFF] text-xs font-medium text-[#E5E7EB] hover:text-white transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5 text-[#4F8BFF]" />
+                <span>Watch 20s Intro</span>
+              </a>
+              <a
                 href="#overview"
                 className="px-4 py-2.5 rounded-lg border border-[#232834] bg-[#12151B] hover:border-[#4F8BFF] text-xs font-medium text-[#E5E7EB] hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
@@ -346,6 +354,57 @@ export const PublicWebsite: React.FC = () => {
             Google AI Pro subscription in embedded Edge WebView2 pools or direct Rust HTTPS
             streaming with your personal API key.
           </p>
+        </div>
+
+        {/* 20-Second Product Intro Film */}
+        <div
+          id="intro-video"
+          className="scroll-mt-24 rounded-xl border border-[#232834] bg-[#12151B] overflow-hidden"
+        >
+          <div className="px-5 py-3 border-b border-[#232834] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-medium text-white">
+              <Play className="w-3.5 h-3.5 text-[#4F8BFF]" />
+              <span>G AI Studio — 20s Product Intro</span>
+            </div>
+            <div className="font-mono text-[11px] text-[#9CA3AF]">
+              1920×1080 · Zero Developer Servers · 4 Game Engine Bridges
+            </div>
+          </div>
+          <div className="aspect-video w-full bg-[#0B0D11]">
+            <video
+              controls
+              playsInline
+              preload="metadata"
+              poster="./showcase/intro-poster.jpg"
+              aria-label="G AI Studio 20-second product introduction video"
+              className="w-full h-full object-contain bg-[#0B0D11]"
+            >
+              <source src="./showcase/intro-video.mp4" type="video/mp4" />
+              Your browser does not support embedded HTML5 video. You can{' '}
+              <a href="./showcase/intro-video.mp4" className="text-[#4F8BFF] underline">
+                download the 20s intro MP4
+              </a>{' '}
+              directly.
+            </video>
+          </div>
+          <div className="px-5 py-2.5 border-t border-[#232834] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9CA3AF]">
+            <span>
+              Direct SSE workbench, pooled quota, and local MCP bridges for Roblox Studio, Godot 4,
+              Unity, and Unreal Engine.
+            </span>
+            <span className="font-mono text-[#6B7280]">
+              Music:{' '}
+              <a
+                href="https://ende.app"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#9CA3AF] hover:text-white underline underline-offset-2"
+              >
+                Sascha Ende, ende.app
+              </a>{' '}
+              (CC BY 4.0)
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">

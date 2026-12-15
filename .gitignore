@@ -37,6 +37,9 @@ firebase-debug.log
 firestore-debug.log
 firebase-applet-config.json
 
+# Local video generation / scratch output (contains local paths)
+brag-output-*/
+
 # OS and editor files
 .DS_Store
 Thumbs.db

@@ -1,0 +1,3 @@
+Introducing G AI Studio: a native Windows studio for Google Gemini and your game engines. Direct SSE workbench, pooled quota, and MCP bridges into Roblox Studio, Godot 4, Unity, and Unreal — zero developer servers.
+
+Music: Sascha Ende, ende.app (CC BY 4.0)
