@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 100" width="960" height="100">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#12151B" />
+      <stop offset="100%" stop-color="#0B0D11" />
+    </linearGradient>
+  </defs>
+  <rect width="960" height="100" rx="12" fill="url(#bg)" stroke="#232834" stroke-width="2"/>
+  <!-- Logo Emblem on Left -->
+  <g transform="translate(32, 26)">
+    <circle cx="24" cy="24" r="24" fill="#4F8BFF" opacity="0.15"/>
+    <path d="M24 10 L34 20 L24 38 L14 20 Z" fill="#4F8BFF"/>
+    <circle cx="24" cy="24" r="6" fill="#FFFFFF"/>
+  </g>
+  <text x="96" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="22" font-weight="700" fill="#FFFFFF">G AI Studio</text>
+  <!-- Right side text -->
+  <text x="928" y="56" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" font-weight="600" fill="#4F8BFF">Google AI now on your PC</text>
+</svg>

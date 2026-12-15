@@ -1,18 +1,5 @@
 <p align="center">
-  <video controls width="960" preload="metadata" poster="docs/assets/intro-poster.jpg">
-    <source src="docs/assets/intro-video.mp4" type="video/mp4" />
-    Your browser does not support the video tag. <a href="docs/assets/intro-video.mp4">Download 1080p MP4</a>.
-  </video>
-  <br />
-  <sub><em>Music: <a href="https://ende.app">Sascha Ende, ende.app</a> (CC BY 4.0)</em></sub>
-</p>
-
-<p align="center">
-  <img src="public/icon.svg" alt="G AI Studio emblem" width="64" />
-</p>
-
-<p align="center">
-  <img src="docs/assets/hero-banner.jpg" alt="G AI Studio — Native Windows Desktop Studio for Google Gemini & Game Engines" width="960" />
+  <img src="docs/assets/top-banner.svg" alt="G AI Studio — Google AI now on your PC" width="960" />
 </p>
 
 <h1 align="center">G AI Studio — Native Windows App for Google Gemini &amp; Game Engine MCP</h1>
@@ -73,6 +60,19 @@ Whether you work with your consumer **Google AI Pro** subscription inside the em
 | **Key Custody, OAuth & Quota** | Stores personal Gemini API keys, **FreeLLMAPI Bearer keys**, **Google OAuth 2.0 (PKCE)** tokens, and **Service Account RS256 JWT** keys inside Windows Credential Manager (OS keyring), with credential health probes and live RPM/TPM/token quota tracking. |
 | **Desktop Ergonomics & Export** | Instant global summon hotkey (`Ctrl+Shift+G`), system tray residency, `Ctrl+F` session search, auto-naming with toast confirmation, **Markdown / JSON / Plain Text** export via native Save dialog, and `prefers-color-scheme` dark/light theme detection. |
 | **Signed Auto-Updates** | Checks GitHub Releases at launch with dual semver validation and verifies minisign signatures before upgrading NSIS installs in place. |
+
+---
+
+## Video Overview
+
+<p align="center">
+  <video controls width="960" preload="metadata" poster="docs/assets/intro-poster.jpg">
+    <source src="docs/assets/intro-video.mp4" type="video/mp4" />
+    Your browser does not support the video tag. <a href="docs/assets/intro-video.mp4">Download 1080p MP4</a>.
+  </video>
+  <br />
+  <sub><em>Music: <a href="https://ende.app">Sascha Ende, ende.app</a> (CC BY 4.0)</em></sub>
+</p>
 
 ---
 
