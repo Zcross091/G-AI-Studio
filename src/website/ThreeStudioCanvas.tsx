@@ -29,7 +29,7 @@ export const STUDIO_NODES: StudioNodeSpec[] = [
     label: 'API Workbench',
     eyebrow: 'Rust HTTPS & FreeLLMAPI SSE Client',
     summary:
-      'Streams Gemini 4 models or any FreeLLMAPI OpenAI-compatible gateway with auto failover, reasoning traces, and per-session system instructions.',
+      'Streams Gemini 4 models or routes through a FreeLLMAPI OpenAI-compatible gateway with reasoning traces and per-session system instructions.',
     cameraPos: [-4.6, 2.5, 4.4],
     targetPos: [-2.6, 0.85, 1.4],
   },

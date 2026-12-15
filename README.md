@@ -10,9 +10,9 @@
 
 <p align="center">
   <strong>Open-source Windows 10/11 desktop studio for Google Gemini &amp; FreeLLMAPI</strong> —
-  embedded AI Studio &amp; Gemini Pro quota pools, Rust SSE API workbench with FreeLLMAPI
-  multi-provider failover &amp; live quota tracking, Roblox / Godot 4 / Unity / Unreal Engine Model
-  Context Protocol (MCP) bridges, global summon hotkey, and signed in-app auto-updates.
+  embedded AI Studio &amp; Gemini Pro quota pools, Rust SSE API workbench with OpenAI-compatible
+  FreeLLMAPI gateway routing &amp; live quota tracking, Roblox / Godot 4 / Unity / Unreal Engine
+  Model Context Protocol (MCP) bridges, global summon hotkey, and signed in-app auto-updates.
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ Whether you work with your consumer **Google AI Pro** subscription inside the em
 | --- | --- |
 | **Dual In-App Quota Pools** | Sign in once inside embedded **Google AI Studio** (`aistudio.google.com`) and **Gemini Pro App** (`gemini.google.com`) Edge WebView2 sessions — never opens an external browser. Switch quota pools in one click while copying your active project brief or live engine snapshot. |
 | **Direct Gemini API Workbench** | Native Rust SSE client streaming tokens and reasoning traces across `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, and `gemini-3.5-flash-lite` with configurable thinking depth (`AUTO`, `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`), per-session system instructions, and collapsible tool-call panels with **Copy** / **Re-run** actions. |
-| **FreeLLMAPI Gateway (OpenAI-Compatible)** | Connect **API Workbench** directly to a local or self-hosted **FreeLLMAPI** router (`http://localhost:3001/v1` or Desktop `:31415/v1`) to pool free-tier quotas across Gemini, Groq, Cerebras, Mistral, and more with `"auto"` smart routing, automatic `429` failover, live `/models` discovery, reasoning traces, and full MCP game-engine tool calling. |
+| **FreeLLMAPI Gateway (OpenAI-Compatible)** | Route **API Workbench** through an external local or self-hosted **FreeLLMAPI** gateway (`http://localhost:3001/v1` or Desktop `:31415/v1`) that handles multi-provider free-tier failover (Gemini, Groq, Cerebras, Mistral, and more), paired with `"auto"` model retries on transient `429`/`5xx`, live `/models` discovery, reasoning traces, and full MCP game-engine tool calling. |
 | **Plugins & MCP Tooling** | Built-in Model Context Protocol (MCP) client supporting local & remote **HTTP/SSE JSON-RPC** (`5–300s` timeout) and **Stdio** servers (`npx`, `uvx`, `python`, `.exe`), auto-discovery with latency sparklines, and editable companion bridge templates with syntax validation for **Roblox Studio**, **Godot 4**, **Unity Editor**, and **Unreal Engine 5**. |
 | **Read / Write Approval Gate** | Automatically executes read-only scene inspection tools while pausing mutating/edit tools behind inline **Allow Once**, **Always Allow Tool**, and **Deny** controls. |
 | **Key Custody, OAuth & Quota** | Stores personal Gemini API keys, **FreeLLMAPI Bearer keys**, **Google OAuth 2.0 (PKCE)** tokens, and **Service Account RS256 JWT** keys inside Windows Credential Manager (OS keyring), with credential health probes and live RPM/TPM/token quota tracking. |
@@ -111,14 +111,14 @@ By default, **G AI Studio** enforces **"auto-run reads, ask approval before edit
   <img src="docs/assets/freellmapi-gateway.jpg" alt="G AI Studio routing requests through a local FreeLLMAPI gateway across multiple free-tier LLM providers with automatic failover" width="900" />
 </p>
 
-**G AI Studio** natively supports [**FreeLLMAPI**](https://github.com/freellmapi/freellmapi) — an open-source, self-hosted OpenAI-compatible router that pools free-tier API quotas across multiple providers (Google AI Studio, Groq, Cerebras, Mistral, and more) with automatic rate-limit (`429`) and error (`5xx`) failover.
+**G AI Studio** natively connects to [**FreeLLMAPI**](https://github.com/freellmapi/freellmapi) — an external, open-source OpenAI-compatible router you run locally or self-host to pool free-tier API quotas across multiple providers (Google AI Studio, Groq, Cerebras, Mistral, and more) with gateway-side `429`/`5xx` failover. On the client side, G AI Studio streams SSE tokens and reasoning traces, retries `"auto"` on transient `429`/`5xx` blips, and wires the exact same MCP tool-approval loop.
 
 ### Quick Setup
 
 1. Run **FreeLLMAPI** locally (default server `http://localhost:3001/v1` or FreeLLMAPI Desktop App `http://localhost:31415/v1`).
-2. Open **Settings** (`Ctrl+,`) in **G AI Studio** → **API Workbench Provider & Credentials** → select the **FreeLLMAPI** tab.
-3. Choose a Base URL preset (`Server :3001` or `Desktop :31415`, or enter a custom endpoint), save your optional `freellmapi-...` Bearer key to **Windows Credential Manager**, and click **Fetch Models**.
-4. Pick **`auto`** (Smart Router with automatic multi-provider failover) or any discovered catalog model, set **Use FreeLLMAPI Gateway** as active, and stream inside **API Workbench** with the exact same **MCP game-engine tools** and **read/edit approval gate**.
+2. Open **Settings** (`Ctrl+,`) in **G AI Studio** → **Workbench Providers — OAuth, Service Account & FreeLLMAPI** → select the **FreeLLMAPI** tab.
+3. Choose a Base URL preset (`Server :3001` or `Desktop :31415`, or enter a custom endpoint), save your optional `fll_...` Bearer key to **Windows Credential Manager**, and click **Fetch Models**.
+4. Pick **`auto`** (delegating multi-provider failover to your FreeLLMAPI gateway with light in-app retries) or any discovered catalog model, set **Use FreeLLMAPI Gateway** as active, and stream inside **API Workbench** with the exact same **MCP game-engine tools** and **read/edit approval gate**.
 
 ---
 
@@ -226,7 +226,7 @@ npm run tauri:build
         │ Direct HTTPS / Local OpenAI /v1 │ Localhost HTTP / Stdio IPC
 ┌───────▼─────────────────────────┐ ┌─────▼──────────────────────────────┐
 │ Gemini API & FreeLLMAPI Gateway │ │ Game Engines & Custom MCP Servers  │
-│ Gemini 4 · Auto Failover Router │ │ Roblox · Godot 4 · Unity · Unreal  │
+│ Gemini 4 · External Router /v1  │ │ Roblox · Godot 4 · Unity · Unreal  │
 └─────────────────────────────────┘ └────────────────────────────────────┘
 ```
 

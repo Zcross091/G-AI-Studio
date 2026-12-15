@@ -7,11 +7,13 @@ use reqwest::Client;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::process::Command;
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{oneshot, Mutex};
 use url::Url;
 
 use crate::models::{McpServerConfig, McpTestResult, McpToolInfo};
+
+const MCP_CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone)]
 struct RelayJob {
@@ -428,187 +430,431 @@ fn normalize_stdio_command(raw: &str) -> String {
     raw.trim().to_string()
 }
 
+async fn read_stdio_rpc_response(
+    lines: &mut tokio::io::Lines<BufReader<ChildStdout>>,
+    expected_id: u64,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let fut = async {
+        while let Some(line) = lines
+            .next_line()
+            .await
+            .map_err(|e| format!("Failed reading MCP stdout: {e}"))?
+        {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || !trimmed.starts_with('{') {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                if val.get("id").and_then(|v| v.as_u64()) == Some(expected_id) {
+                    if let Some(err) = val.get("error") {
+                        let msg = err
+                            .get("message")
+                            .and_then(|m| m.as_str())
+                            .unwrap_or("MCP stdio error");
+                        return Err(msg.to_string());
+                    }
+                    return Ok(val.get("result").cloned().unwrap_or(Value::Null));
+                }
+            }
+        }
+        Err("MCP server exited before responding.".to_string())
+    };
+    tokio::time::timeout(timeout, fut)
+        .await
+        .map_err(|_| "Timed out waiting for stdio MCP server response.".to_string())?
+}
+
+struct PersistentStdioClient {
+    child: Child,
+    stdin: ChildStdin,
+    stdout_lines: tokio::io::Lines<BufReader<ChildStdout>>,
+    stderr_ring: Arc<Mutex<VecDeque<String>>>,
+    next_id: u64,
+}
+
+impl PersistentStdioClient {
+    async fn spawn_and_init(config: &McpServerConfig) -> Result<(Self, Option<String>), String> {
+        let raw_cmd = config.command.trim();
+        if raw_cmd.is_empty() {
+            return Err("Stdio MCP command is required.".to_string());
+        }
+
+        let mut cmd = Command::new(normalize_stdio_command(raw_cmd));
+        cmd.args(&config.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        if !config.cwd.trim().is_empty() {
+            cmd.current_dir(config.cwd.trim());
+        }
+        for (k, v) in &config.env {
+            if !k.trim().is_empty() {
+                cmd.env(k.trim(), v);
+            }
+        }
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(0x0800_0000);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to start '{raw_cmd}': {e}"))?;
+
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "Failed to attach stdin to MCP process.".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "Failed to attach stdout to MCP process.".to_string())?;
+        let stderr = child.stderr.take();
+
+        let stderr_ring: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::with_capacity(25)));
+        if let Some(err_stream) = stderr {
+            let ring_clone = Arc::clone(&stderr_ring);
+            tauri::async_runtime::spawn(async move {
+                let mut reader = BufReader::new(err_stream).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    let mut guard = ring_clone.lock().await;
+                    if guard.len() >= 25 {
+                        guard.pop_front();
+                    }
+                    guard.push_back(line);
+                }
+            });
+        }
+
+        let mut stdout_lines = BufReader::new(stdout).lines();
+        let timeout = effective_timeout(config);
+
+        let init_req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": { "name": "g-ai-studio", "version": MCP_CLIENT_VERSION }
+            }
+        });
+        stdin
+            .write_all(format!("{init_req}\n").as_bytes())
+            .await
+            .map_err(|e| format!("Failed writing initialize to MCP stdin: {e}"))?;
+        let _ = stdin.flush().await;
+
+        let init_res = match read_stdio_rpc_response(&mut stdout_lines, 1, timeout).await {
+            Ok(v) => v,
+            Err(e) => {
+                let tail = stderr_ring
+                    .lock()
+                    .await
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let _ = child.kill().await;
+                return Err(if tail.is_empty() {
+                    e
+                } else {
+                    format!("{e}\n{tail}")
+                });
+            }
+        };
+
+        let server_info = init_res
+            .pointer("/serverInfo/name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        let initialized_notif = json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized",
+            "params": {}
+        });
+        let _ = stdin
+            .write_all(format!("{initialized_notif}\n").as_bytes())
+            .await;
+        let _ = stdin.flush().await;
+
+        Ok((
+            Self {
+                child,
+                stdin,
+                stdout_lines,
+                stderr_ring,
+                next_id: 2,
+            },
+            server_info,
+        ))
+    }
+
+    async fn send_request(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let req_id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": method,
+            "params": params,
+        });
+        self.stdin
+            .write_all(format!("{payload}\n").as_bytes())
+            .await
+            .map_err(|e| format!("Failed sending {method} to MCP server: {e}"))?;
+        let _ = self.stdin.flush().await;
+
+        read_stdio_rpc_response(&mut self.stdout_lines, req_id, timeout).await
+    }
+
+    fn is_exited(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(Some(_)))
+    }
+
+    async fn stderr_tail(&self) -> Option<String> {
+        let tail_vec: Vec<String> = self.stderr_ring.lock().await.iter().cloned().collect();
+        if tail_vec.is_empty() {
+            None
+        } else {
+            Some(tail_vec.join("\n"))
+        }
+    }
+
+    async fn shutdown(mut self) {
+        drop(self.stdin);
+        let _ = self.child.kill().await;
+    }
+}
+
+struct PersistentHttpSession {
+    client: Client,
+    session_id: Option<String>,
+    next_id: u64,
+}
+
+/// Reuses initialized stdio child processes and HTTP MCP sessions across an entire
+/// agentic stream so stateful servers (e.g. git, filesystem, databases) preserve state
+/// and avoid repeated process cold starts between tool calls.
+pub struct McpSessionPool {
+    stdio: HashMap<String, PersistentStdioClient>,
+    http: HashMap<String, PersistentHttpSession>,
+}
+
+impl McpSessionPool {
+    pub fn new() -> Self {
+        Self {
+            stdio: HashMap::new(),
+            http: HashMap::new(),
+        }
+    }
+
+    pub async fn call_tool(
+        &mut self,
+        config: &McpServerConfig,
+        roblox_relay: &SharedRobloxRelay,
+        tool_name: &str,
+        arguments: Value,
+    ) -> Result<String, String> {
+        let timeout = effective_timeout(config);
+
+        if config.transport == "stdio" {
+            let needs_spawn = match self.stdio.get_mut(&config.id) {
+                Some(client) => client.is_exited(),
+                None => true,
+            };
+            if needs_spawn {
+                if let Some(dead) = self.stdio.remove(&config.id) {
+                    dead.shutdown().await;
+                }
+                let (client, _) = PersistentStdioClient::spawn_and_init(config).await?;
+                self.stdio.insert(config.id.clone(), client);
+            }
+
+            let res = {
+                let client = self
+                    .stdio
+                    .get_mut(&config.id)
+                    .ok_or_else(|| "MCP stdio session unavailable.".to_string())?;
+                client
+                    .send_request(
+                        "tools/call",
+                        json!({ "name": tool_name, "arguments": arguments }),
+                        timeout,
+                    )
+                    .await
+            };
+
+            return match res {
+                Ok(val) => format_tool_output(&val),
+                Err(err) => {
+                    let should_drop = self
+                        .stdio
+                        .get_mut(&config.id)
+                        .map(|c| c.is_exited() || err.contains("exited before responding") || err.contains("Failed sending"))
+                        .unwrap_or(false);
+                    if should_drop {
+                        if let Some(dead) = self.stdio.remove(&config.id) {
+                            let tail = dead.stderr_tail().await;
+                            dead.shutdown().await;
+                            if let Some(t) = tail {
+                                return Err(format!("{err}\n{t}"));
+                            }
+                        }
+                    }
+                    Err(err)
+                }
+            };
+        }
+
+        if config.preset_kind == "roblox" && is_localhost_url(&config.url) {
+            let port = parse_port_from_url(&config.url, 44755);
+            let res = enqueue_roblox_job(
+                roblox_relay,
+                port,
+                timeout,
+                "tools/call",
+                Some(tool_name),
+                Some(arguments),
+            )
+            .await?;
+            return format_tool_output(&res);
+        }
+
+        if !self.http.contains_key(&config.id) {
+            let client = Client::builder()
+                .timeout(timeout)
+                .build()
+                .map_err(|e| format!("HTTP client error: {e}"))?;
+            let mut session_id: Option<String> = None;
+            let _ = http_rpc_call(
+                &client,
+                config,
+                &mut session_id,
+                Some(1),
+                "initialize",
+                json!({
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": { "name": "g-ai-studio", "version": MCP_CLIENT_VERSION }
+                }),
+            )
+            .await?;
+
+            let _ = http_rpc_call(
+                &client,
+                config,
+                &mut session_id,
+                None,
+                "notifications/initialized",
+                json!({}),
+            )
+            .await;
+
+            self.http.insert(
+                config.id.clone(),
+                PersistentHttpSession {
+                    client,
+                    session_id,
+                    next_id: 2,
+                },
+            );
+        }
+
+        let res = {
+            let session = self
+                .http
+                .get_mut(&config.id)
+                .ok_or_else(|| "MCP HTTP session unavailable.".to_string())?;
+            let req_id = session.next_id;
+            session.next_id = session.next_id.saturating_add(1);
+            http_rpc_call(
+                &session.client,
+                config,
+                &mut session.session_id,
+                Some(req_id),
+                "tools/call",
+                json!({
+                    "name": tool_name,
+                    "arguments": arguments,
+                }),
+            )
+            .await
+        };
+
+        match res {
+            Ok(val) => format_tool_output(&val),
+            Err(err) => {
+                if err.contains("Could not reach MCP endpoint") || err.contains("MCP HTTP 404") {
+                    self.http.remove(&config.id);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    pub async fn shutdown(&mut self) {
+        let stdio_clients: Vec<PersistentStdioClient> =
+            self.stdio.drain().map(|(_, c)| c).collect();
+        for client in stdio_clients {
+            client.shutdown().await;
+        }
+        self.http.clear();
+    }
+}
+
 async fn run_stdio_sequence(
     config: &McpServerConfig,
     tool_call: Option<(&str, Value)>,
 ) -> Result<(Option<String>, Vec<McpToolInfo>, Option<Value>, Option<String>), String> {
-    let raw_cmd = config.command.trim();
-    if raw_cmd.is_empty() {
-        return Err("Stdio MCP command is required.".to_string());
-    }
-
-    let mut cmd = Command::new(normalize_stdio_command(raw_cmd));
-    cmd.args(&config.args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    if !config.cwd.trim().is_empty() {
-        cmd.current_dir(config.cwd.trim());
-    }
-    for (k, v) in &config.env {
-        if !k.trim().is_empty() {
-            cmd.env(k.trim(), v);
-        }
-    }
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(0x0800_0000);
-    }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to start '{raw_cmd}': {e}"))?;
-
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "Failed to attach stdin to MCP process.".to_string())?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "Failed to attach stdout to MCP process.".to_string())?;
-    let stderr = child.stderr.take();
-
-    let stderr_ring: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::with_capacity(25)));
-    if let Some(err_stream) = stderr {
-        let ring_clone = Arc::clone(&stderr_ring);
-        tauri::async_runtime::spawn(async move {
-            let mut reader = BufReader::new(err_stream).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let mut guard = ring_clone.lock().await;
-                if guard.len() >= 25 {
-                    guard.pop_front();
-                }
-                guard.push_back(line);
-            }
-        });
-    }
-
-    let mut stdout_lines = BufReader::new(stdout).lines();
-
+    let (mut client, server_info) = PersistentStdioClient::spawn_and_init(config).await?;
     let timeout = effective_timeout(config);
-
-    async fn read_rpc_response(
-        lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
-        expected_id: u64,
-        timeout: Duration,
-    ) -> Result<Value, String> {
-        let fut = async {
-            while let Some(line) = lines
-                .next_line()
-                .await
-                .map_err(|e| format!("Failed reading MCP stdout: {e}"))?
-            {
-                let trimmed = line.trim();
-                if trimmed.is_empty() || !trimmed.starts_with('{') {
-                    continue;
-                }
-                if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-                    if val.get("id").and_then(|v| v.as_u64()) == Some(expected_id) {
-                        if let Some(err) = val.get("error") {
-                            let msg = err
-                                .get("message")
-                                .and_then(|m| m.as_str())
-                                .unwrap_or("MCP stdio error");
-                            return Err(msg.to_string());
-                        }
-                        return Ok(val.get("result").cloned().unwrap_or(Value::Null));
-                    }
-                }
-            }
-            Err("MCP server exited before responding.".to_string())
-        };
-        tokio::time::timeout(timeout, fut)
-            .await
-            .map_err(|_| "Timed out waiting for stdio MCP server response.".to_string())?
-    }
-
-    let init_req = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": { "name": "g-ai-studio", "version": "0.1.6" }
-        }
-    });
-    stdin
-        .write_all(format!("{init_req}\n").as_bytes())
-        .await
-        .map_err(|e| format!("Failed writing initialize to MCP stdin: {e}"))?;
-    let _ = stdin.flush().await;
-
-    let init_res = match read_rpc_response(&mut stdout_lines, 1, timeout).await {
-        Ok(v) => v,
-        Err(e) => {
-            let tail = stderr_ring.lock().await.iter().cloned().collect::<Vec<_>>().join("\n");
-            let _ = child.kill().await;
-            return Err(if tail.is_empty() { e } else { format!("{e}\n{tail}") });
-        }
-    };
-
-    let server_info = init_res
-        .pointer("/serverInfo/name")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    let initialized_notif = json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/initialized",
-        "params": {}
-    });
-    let _ = stdin
-        .write_all(format!("{initialized_notif}\n").as_bytes())
-        .await;
 
     let mut tools = Vec::new();
     let mut call_result = None;
 
-    if let Some((t_name, t_args)) = tool_call {
-        let call_req = json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
-                "name": t_name,
-                "arguments": t_args,
+    let op_res: Result<(), String> = if let Some((t_name, t_args)) = tool_call {
+        match client
+            .send_request(
+                "tools/call",
+                json!({ "name": t_name, "arguments": t_args }),
+                timeout,
+            )
+            .await
+        {
+            Ok(val) => {
+                call_result = Some(val);
+                Ok(())
             }
-        });
-        stdin
-            .write_all(format!("{call_req}\n").as_bytes())
-            .await
-            .map_err(|e| format!("Failed sending tools/call to MCP server: {e}"))?;
-        let _ = stdin.flush().await;
-        call_result = Some(read_rpc_response(&mut stdout_lines, 2, timeout).await?);
-    } else {
-        let list_req = json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/list",
-            "params": {}
-        });
-        stdin
-            .write_all(format!("{list_req}\n").as_bytes())
-            .await
-            .map_err(|e| format!("Failed sending tools/list to MCP server: {e}"))?;
-        let _ = stdin.flush().await;
-        let list_res = read_rpc_response(&mut stdout_lines, 2, timeout).await?;
-        if let Some(arr) = list_res.get("tools").and_then(|v| v.as_array()) {
-            tools = arr.iter().filter_map(parse_tool_info).collect();
+            Err(e) => Err(e),
         }
-    }
-
-    let _ = child.kill().await;
-    let tail_vec: Vec<String> = stderr_ring.lock().await.iter().cloned().collect();
-    let stderr_tail = if tail_vec.is_empty() {
-        None
     } else {
-        Some(tail_vec.join("\n"))
+        match client.send_request("tools/list", json!({}), timeout).await {
+            Ok(list_res) => {
+                if let Some(arr) = list_res.get("tools").and_then(|v| v.as_array()) {
+                    tools = arr.iter().filter_map(parse_tool_info).collect();
+                }
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     };
 
+    let stderr_tail = client.stderr_tail().await;
+    client.shutdown().await;
+
+    op_res?;
     Ok((server_info, tools, call_result, stderr_tail))
 }
 
@@ -694,7 +940,7 @@ pub async fn test_server_connection(
         json!({
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": { "name": "g-ai-studio", "version": "0.1.5" }
+            "clientInfo": { "name": "g-ai-studio", "version": MCP_CLIENT_VERSION }
         }),
     )
     .await
@@ -834,7 +1080,7 @@ pub async fn call_tool(
         json!({
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": { "name": "g-ai-studio", "version": "0.1.5" }
+            "clientInfo": { "name": "g-ai-studio", "version": MCP_CLIENT_VERSION }
         }),
     )
     .await?;

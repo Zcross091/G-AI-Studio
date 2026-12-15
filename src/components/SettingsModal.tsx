@@ -771,10 +771,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ) : oauthTab === 'freellmapi' ? (
                 <div className="space-y-3">
                   <p className="text-xs text-[#9CA3AF] leading-relaxed">
-                    Connect to a local or self-hosted{' '}
+                    Route API Workbench requests through a running{' '}
                     <span className="text-[#F3F4F6] font-medium">FreeLLMAPI</span> OpenAI-compatible
-                    gateway for automatic multi-provider free-tier failover (Groq, Cerebras, OpenRouter,
-                    Gemini, Mistral, DeepSeek, and more) with full streaming and MCP tool calling.
+                    gateway that handles multi-provider free-tier failover (Groq, Cerebras,
+                    OpenRouter, Gemini, Mistral, DeepSeek, and more), with full streaming, retries
+                    on <span className="font-mono text-[#D1D5DB]">auto</span>, and MCP tool calling.
                   </p>
 
                   <div className="space-y-1.5">

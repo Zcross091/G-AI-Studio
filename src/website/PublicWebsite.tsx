@@ -364,7 +364,7 @@ export const PublicWebsite: React.FC = () => {
               </h3>
               <p className="text-sm text-[#9CA3AF] leading-relaxed">
                 Streams tokens and reasoning traces across Gemini 4 Hydrogen, Neon, Carbon, and
-                3.5 Flash Lite or any FreeLLMAPI OpenAI-compatible gateway (`auto` failover routing)
+                3.5 Flash Lite or routes through an external FreeLLMAPI OpenAI-compatible gateway
                 using API keys, OAuth 2.0 PKCE, or Service Account JWT credentials with live
                 RPM/TPM usage and Markdown/JSON/Text export.
               </p>
@@ -487,27 +487,27 @@ export const PublicWebsite: React.FC = () => {
                 03. FreeLLMAPI Gateway (OpenAI-Compatible)
               </div>
               <h2 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
-                Pool free-tier quotas with automatic failover and full MCP tool calling.
+                Route through a FreeLLMAPI gateway with full MCP tool calling.
               </h2>
               <p className="text-[15px] text-[#9CA3AF] leading-relaxed">
-                Point API Workbench at a self-hosted FreeLLMAPI server (
+                Point API Workbench at a running FreeLLMAPI server (
                 <code className="font-mono text-xs text-[#D1D5DB]">localhost:3001/v1</code>) or
                 FreeLLMAPI Desktop App (
-                <code className="font-mono text-xs text-[#D1D5DB]">localhost:31415/v1</code>). Use
-                the <code className="font-mono text-xs text-[#D1D5DB]">auto</code> smart router to
-                fail over automatically across Google AI Studio, Groq, Cerebras, and Mistral when
-                rate limits hit—while keeping your exact same Roblox, Godot 4, Unity, and Unreal
-                MCP bridges and edit approval cards.
+                <code className="font-mono text-xs text-[#D1D5DB]">localhost:31415/v1</code>). Your
+                FreeLLMAPI gateway handles multi-provider failover across Google AI Studio, Groq,
+                Cerebras, and Mistral on <code className="font-mono text-xs text-[#D1D5DB]">auto</code>,
+                while G AI Studio adds transient retries and keeps your exact same Roblox, Godot 4,
+                Unity, and Unreal MCP bridges and edit approval cards.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs">
                 <div className="rounded-lg border border-[#232834] bg-[#12151B] p-3.5 space-y-1">
                   <div className="font-semibold text-white inline-flex items-center gap-1.5">
                     <Server className="w-3.5 h-3.5 text-[#16A34A]" />
-                    <span>Auto Failover</span>
+                    <span>Gateway Routing</span>
                   </div>
                   <p className="text-[#9CA3AF]">
-                    Smart <code className="font-mono text-[#D1D5DB]">auto</code> model &amp; live{' '}
+                    Smart <code className="font-mono text-[#D1D5DB]">auto</code> routing &amp; live{' '}
                     <code className="font-mono text-[#D1D5DB]">/models</code> catalog discovery.
                   </p>
                 </div>
