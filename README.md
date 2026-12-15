@@ -66,12 +66,12 @@ Whether you work with your consumer **Google AI Pro** subscription inside the em
 ## Video Overview
 
 <p align="center">
-  <video controls width="960" preload="metadata" poster="docs/assets/intro-poster.jpg">
-    <source src="docs/assets/intro-video.mp4" type="video/mp4" />
-    Your browser does not support the video tag. <a href="docs/assets/intro-video.mp4">Download 1080p MP4</a>.
+  <video autoplay muted loop playsinline width="960" poster="docs/assets/intro-poster.jpg">
+    <source src="docs/assets/intro-loop.mp4" type="video/mp4" />
+    <img src="docs/assets/intro-preview.gif" alt="G AI Studio 20-Second Product Intro" width="960" />
   </video>
   <br />
-  <sub><em>Music: <a href="https://ende.app">Sascha Ende, ende.app</a> (CC BY 4.0)</em></sub>
+  <a href="docs/assets/intro-video.mp4">🔊 Watch with Audio (Full 1080p MP4)</a> · <sub><em>Music: <a href="https://ende.app">Sascha Ende, ende.app</a> (CC BY 4.0)</em></sub>
 </p>
 
 ---
