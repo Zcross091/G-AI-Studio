@@ -1,6 +1,6 @@
 [package]
 name = "g-ai-studio"
-version = "0.2.2"
+version = "0.2.3"
 description = "Native Windows desktop studio calling the Gemini API directly"
 authors = ["G AI Studio"]
 edition = "2021"

@@ -869,11 +869,13 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
+                    let is_visible = window.is_visible().unwrap_or(false);
                     let app = window.app_handle();
-                    let should_minimize = app
-                        .try_state::<AppState>()
-                        .and_then(|s| s.preferences.lock().ok().map(|p| p.minimize_to_tray))
-                        .unwrap_or(true);
+                    let should_minimize = is_visible
+                        && app
+                            .try_state::<AppState>()
+                            .and_then(|s| s.preferences.lock().ok().map(|p| p.minimize_to_tray))
+                            .unwrap_or(true);
                     if should_minimize {
                         api.prevent_close();
                         let _ = window.hide();
