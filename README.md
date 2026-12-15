@@ -53,14 +53,13 @@ Whether you work with your consumer **Google AI Pro** subscription inside the em
 ### 20-Second Product Intro
 
 <p align="center">
-  <a href="https://zcross091.github.io/G-AI-Studio/#intro-video" title="Watch the 20-second G AI Studio intro video">
+  <a href="docs/assets/intro-video.mp4" title="Watch the 20-second G AI Studio intro video (1080p MP4)">
     <img src="docs/assets/intro-poster.jpg" alt="G AI Studio 20-second product intro video — click to watch" width="840" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://zcross091.github.io/G-AI-Studio/#intro-video"><strong>Watch on the Live Website (1080p)</strong></a> ·
-  <a href="docs/assets/intro-video.mp4">Download MP4 (1.6 MB)</a><br />
+  <a href="docs/assets/intro-video.mp4"><strong>▶ Watch 20s Intro Video (1080p MP4 · 1.6 MB)</strong></a><br />
   <sub><em>Music: <a href="https://ende.app">Sascha Ende, ende.app</a> (CC BY 4.0)</em></sub>
 </p>
 
