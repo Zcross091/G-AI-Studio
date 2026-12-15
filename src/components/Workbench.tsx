@@ -9,7 +9,11 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FileText,
+  Folder,
+  Image,
   Loader2,
+  Paperclip,
   Plug,
   RotateCcw,
   Server,
@@ -17,6 +21,7 @@ import {
   SlidersHorizontal,
   Square,
   UserCheck,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -87,6 +92,16 @@ function summarizeToolCallOutcome(tc: ToolCallRecord): string | null {
   return clipped;
 }
 
+interface AttachedFileItem {
+  id: string;
+  name: string;
+  size: number;
+  type: string;
+  content?: string;
+  dataUrl?: string;
+  isFolder?: boolean;
+}
+
 export const Workbench: React.FC<WorkbenchProps> = ({
   session,
   isStreaming,
@@ -118,12 +133,17 @@ export const Workbench: React.FC<WorkbenchProps> = ({
   composerRef,
 }) => {
   const [promptInput, setPromptInput] = useState('');
+  const [attachments, setAttachments] = useState<AttachedFileItem[]>([]);
   const [systemOpen, setSystemOpen] = useState(() => session.systemInstruction.trim().length > 0);
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
   const [expandedToolCalls, setExpandedToolCalls] = useState<Record<string, boolean>>({});
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [copiedToolId, setCopiedToolId] = useState<string | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
 
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const isFreellmapi = authMode === 'freellmapi';
@@ -162,12 +182,71 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [session.messages.length, session.messages[session.messages.length - 1]?.text]);
 
+  const handleFilesSelected = (files: FileList | File[], isFolder = false) => {
+    Array.from(files).forEach((file) => {
+      const reader = new FileReader();
+      const isImage = file.type.startsWith('image/');
+      const fileId = Math.random().toString(36).slice(2, 9);
+
+      if (isImage) {
+        reader.onload = (e) => {
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id: fileId,
+              name: file.webkitRelativePath || file.name,
+              size: file.size,
+              type: file.type,
+              dataUrl: e.target?.result as string,
+              isFolder,
+            },
+          ]);
+        };
+        reader.readAsDataURL(file);
+      } else {
+        reader.onload = (e) => {
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id: fileId,
+              name: file.webkitRelativePath || file.name,
+              size: file.size,
+              type: file.type || 'text/plain',
+              content: e.target?.result as string,
+              isFolder,
+            },
+          ]);
+        };
+        reader.readAsText(file);
+      }
+    });
+  };
+
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = promptInput.trim();
-    if (!trimmed || isStreaming) return;
+    if ((!trimmed && attachments.length === 0) || isStreaming) return;
+
+    let finalPrompt = trimmed;
+    if (attachments.length > 0) {
+      const parts: string[] = [trimmed];
+      parts.push('\n\n---');
+      parts.push('**[Attached Files, Photos & Folders]**');
+      for (const att of attachments) {
+        if (att.content !== undefined) {
+          parts.push(`\n### File: \`${att.name}\``);
+          parts.push('```' + (att.name.split('.').pop() || '') + '\n' + att.content + '\n```');
+        } else if (att.dataUrl) {
+          parts.push(`\n### Image: \`${att.name}\``);
+          parts.push(`![${att.name}](${att.dataUrl})`);
+        }
+      }
+      finalPrompt = parts.join('\n');
+    }
+
     setPromptInput('');
-    onSendPrompt(trimmed);
+    setAttachments([]);
+    onSendPrompt(finalPrompt);
   };
 
   const handleCopyTurn = (turnId: string, text: string) => {
@@ -761,6 +840,34 @@ export const Workbench: React.FC<WorkbenchProps> = ({
       {/* Bottom Prompt Composer */}
       <div className="shrink-0 border-t border-[#232834] bg-[#0E1117] px-4 py-3">
         <form onSubmit={handleSubmit} className="max-w-3xl mx-auto">
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 mb-2 p-2 rounded-lg bg-[#0B0D11] border border-[#232834]">
+              {attachments.map((att) => (
+                <div
+                  key={att.id}
+                  className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#181C24] border border-[#232834] text-xs text-[#E5E7EB]"
+                >
+                  {att.dataUrl ? (
+                    <img src={att.dataUrl} alt={att.name} className="w-5 h-5 object-cover rounded" />
+                  ) : att.isFolder ? (
+                    <Folder className="w-3.5 h-3.5 text-[#4F8BFF]" />
+                  ) : (
+                    <FileText className="w-3.5 h-3.5 text-[#4F8BFF]" />
+                  )}
+                  <span className="max-w-[140px] truncate font-mono text-[11px]">{att.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                    className="text-[#9CA3AF] hover:text-[#FCA5A5] p-0.5 cursor-pointer"
+                    title="Remove attachment"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="rounded-xl border border-[#232834] bg-[#12151B] focus-within:border-[#4F8BFF] transition-colors p-2.5">
             <textarea
               ref={composerRef}
@@ -781,19 +888,74 @@ export const Workbench: React.FC<WorkbenchProps> = ({
               className="w-full bg-transparent text-[13.5px] text-[#F3F4F6] placeholder-[#6B7280] resize-none focus:outline-none leading-relaxed"
             />
 
-            <div className="pt-2 flex items-center justify-between gap-2 border-t border-[#232834]/70 mt-1">
-              <div className="text-[11px] font-mono text-[#6B7280] truncate tabular-nums">
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) handleFilesSelected(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) handleFilesSelected(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={folderInputRef}
+              type="file"
+              multiple
+              webkitdirectory=""
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) handleFilesSelected(e.target.files, true);
+                e.target.value = '';
+              }}
+            />
+
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#232834]/70 mt-1">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  title="Attach photos / images"
+                  className="h-7 px-2 rounded-md border border-[#232834] bg-[#0B0D11] hover:border-[#4F8BFF] text-[11px] text-[#9CA3AF] hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Image className="w-3 h-3 text-[#4F8BFF]" />
+                  <span>Photos</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Attach files / code"
+                  className="h-7 px-2 rounded-md border border-[#232834] bg-[#0B0D11] hover:border-[#4F8BFF] text-[11px] text-[#9CA3AF] hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Paperclip className="w-3 h-3 text-[#4F8BFF]" />
+                  <span>Files</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => folderInputRef.current?.click()}
+                  title="Attach an entire folder"
+                  className="h-7 px-2 rounded-md border border-[#232834] bg-[#0B0D11] hover:border-[#4F8BFF] text-[11px] text-[#9CA3AF] hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Folder className="w-3 h-3 text-[#4F8BFF]" />
+                  <span>Folder</span>
+                </button>
+              </div>
+
+              <div className="text-[11px] font-mono text-[#6B7280] truncate tabular-nums hidden sm:block">
                 {isFreellmapi
                   ? `${session.model || 'auto'} · FreeLLMAPI (${freellmapiHost})`
                   : modelSpec.id}
-                {!isFreellmapi && oauthProfile
-                  ? ` · ${oauthProfile.email}`
-                  : !isFreellmapi && serviceAccount
-                    ? ` · ${serviceAccount.clientEmail}`
-                    : ''}
-                {session.systemInstruction.trim() ? ' · system instruction active' : ''}
-                {quotaUsage.totalRequests > 0 &&
-                  ` · ${quotaUsage.requestsLastMinute} RPM · ${(quotaUsage.sessionPromptTokens + quotaUsage.sessionOutputTokens + quotaUsage.sessionThoughtTokens).toLocaleString()} tok`}
               </div>
 
               {isStreaming ? (
@@ -808,7 +970,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
               ) : (
                 <button
                   type="submit"
-                  disabled={!promptInput.trim()}
+                  disabled={!promptInput.trim() && attachments.length === 0}
                   className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg bg-[#4F8BFF] hover:bg-[#6BA0FF] disabled:opacity-40 text-xs font-medium text-white transition-colors cursor-pointer"
                 >
                   <ArrowUp className="w-3.5 h-3.5" />
