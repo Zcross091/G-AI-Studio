@@ -37,7 +37,7 @@ firebase-debug.log
 firestore-debug.log
 firebase-applet-config.json
 
-# Brag video output
+# Brag video output / scratch (contains local paths)
 brag-output/
 brag-output-*/
 
